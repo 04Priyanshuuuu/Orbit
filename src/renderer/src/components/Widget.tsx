@@ -1,6 +1,13 @@
+import { itemColor } from '../themes';
+import { taskStripSize } from '../widgetDimensions';
+import { useUndoDelete } from '../useUndoDelete';
 import { FormEvent, PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, Clock3, ExternalLink, Flame, Pause, Pin, PinOff, Play, Plus, RotateCcw, SlidersHorizontal, Timer } from 'lucide-react';
-import { calculateListDayProgress, calculateProductivityAnalytics } from '../analytics';
+import { createPortal } from 'react-dom';
+import { CalendarDays, Check, Clock3, ExternalLink, Flame, Pause, Pin, PinOff, Play, Plus, RotateCcw, Square, Timer } from 'lucide-react';
+import { calculateListDayProgress } from '../analytics';
+import { overallStreak } from '../streaks';
+import { TimerPanel } from './TimerPanel';
+import { StreakCalendar } from './StreakCalendar';
 import { formatTaskTime, formatTimeRange, formatRecurrence, isTaskScheduledForDate, isValidTimeRange } from '../taskInput';
 import { TimePicker } from './TimePicker';
 
@@ -31,6 +38,22 @@ function formatClockDisplay(totalSeconds: number, forceHours = false): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function DailyStrip({data, today, paused}: {data: WidgetData; today: string; paused: boolean}) {
+  const daily = data.tasks.filter(t => t.listId === 'daily' && isTaskScheduledForDate(t, today));
+  const pending = daily.filter(t => !data.completions[today]?.[t.id]);
+  const [index, setIndex] = useState(0);
+  const queue = JSON.stringify(pending.map(t => t.id));
+  useEffect(() => { setIndex(0); }, [queue]);
+  useEffect(() => {
+    if (paused || pending.length < 2) return;
+    const interval = window.setInterval(() => setIndex(i => (i + 1) % pending.length), data.settings.taskSeconds * 1000);
+    return () => window.clearInterval(interval);
+  }, [queue, pending.length, paused, data.settings.taskSeconds]);
+  const task = pending[index] ?? pending[0];
+  const title = task?.title ?? (daily.length ? 'All done' : 'No tasks today');
+  return <strong className="strip-copy" style={{...itemColor(task), fontSize: data.settings.stripFontSize}} key={task?.id ?? title} title={title}>{title}</strong>;
+}
+
 export function Widget() {
   const [data, setData] = useState<WidgetData | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -41,14 +64,24 @@ export function Widget() {
   const [newListName, setNewListName] = useState('');
   const [renamingListId, setRenamingListId] = useState<string | null>(null);
   const [renameListName, setRenameListName] = useState('');
-  const [timerPopupOpen, setTimerPopupOpen] = useState(false);
-  const [timerTab, setTimerTab] = useState<'countdown' | 'stopwatch'>('countdown');
-  const [cdHours, setCdHours] = useState('0');
-  const [cdMinutes, setCdMinutes] = useState('25');
-  const [cdSeconds, setCdSeconds] = useState('0');
-  const [swTargetHours, setSwTargetHours] = useState('1');
-  const [swTargetMinutes, setSwTargetMinutes] = useState('0');
-  const [swTargetSeconds, setSwTargetSeconds] = useState('0');
+  const [calendar, setCalendar] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const paused = hovered && !!data?.settings.pauseOnHover;
+  const [showStreak, setShowStreak] = useState(false);
+  const display = data?.settings.orbDisplay;
+  const streakSlide = display === 'streak' || (display === 'both' && showStreak);
+  const cycling = display === 'both' && !data?.settings.taskStrip && !data?.timer.active && !orbHidden;
+  const intervalSeconds = data?.settings.orbSeconds;
+  useEffect(() => {
+    if (!cycling || !intervalSeconds) { setShowStreak(false); return; }
+    if (paused) return;
+    const id = window.setInterval(() => setShowStreak(value => !value), intervalSeconds * 1000);
+    return () => window.clearInterval(id);
+  }, [cycling, paused, intervalSeconds]);
+  useEffect(() => {
+    if (!expanded) setCalendar(false);
+  }, [expanded]);
+  const [timerOpen, setTimerOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [selectedTime, setSelectedTime] = useState<{ startTime: string; endTime: string } | null>(null);
   const [startTime, setStartTime] = useState('07:00');
@@ -68,6 +101,7 @@ export function Widget() {
   const [editCustomDays, setEditCustomDays] = useState<number[]>([]);
 
   const [error, setError] = useState('');
+  useUndoDelete(id => setSelectedListId(id === 'daily' ? null : id), setError);
   const taskInputRef = useRef<HTMLInputElement>(null);
   const listInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -77,6 +111,67 @@ export function Widget() {
   const addingList = useRef(false);
   const renamingList = useRef(false);
   const pointer = useRef<{ x: number; y: number; dragging: boolean; source: 'orb' | 'panel' } | null>(null);
+  const reorderDrag = useRef<{
+    kind: 'task' | 'list';
+    id: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    held: boolean;
+    dragging: boolean;
+    targetId: string;
+    holdTimer: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+    label: string;
+    orderedIds?: string[];
+  } | null>(null);
+  const [heldReorder, setHeldReorder] = useState<{ kind: 'task' | 'list'; id: string } | null>(null);
+  const [dragGhost, setDragGhost] = useState<{
+    kind: 'task' | 'list'; label: string; x: number; y: number; width: number; height: number;
+  } | null>(null);
+  const [reorderPreview, setReorderPreview] = useState<{
+    kind: 'task' | 'list'; ids: string[]; targetId: string;
+  } | null>(null);
+  const previousReorderPositions = useRef(new Map<string, DOMRect>());
+  const resize = useRef<{ x: number; y: number; width: number; height: number; side: number; horizontal: boolean } | null>(null);
+  const resizeFrame = useRef(0);
+  function beginResize(event: PointerEvent<HTMLButtonElement>, horizontal: boolean) {
+    if (!data || event.button !== 0) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const panel = data.placement;
+    resize.current = { x: event.screenX, y: event.screenY, width: panel.panelWidth,
+      height: panel.panelHeight, side: panel.panelRight ? 1 : -1, horizontal };
+  }
+  function cancelResize() {
+    cancelAnimationFrame(resizeFrame.current);
+    resize.current = null;
+  }
+  function resizePanel(event: PointerEvent<HTMLButtonElement>, finish: boolean) {
+    const start = resize.current;
+    if (!start) return;
+    event.stopPropagation();
+    const width = start.width + (event.screenX - start.x) * start.side;
+    const height = start.height + (start.horizontal ? 0 : event.screenY - start.y);
+    cancelAnimationFrame(resizeFrame.current);
+    if (finish) {
+      resize.current = null;
+      window.orbit.resizePanel(width, height, true);
+    } else {
+      resizeFrame.current = requestAnimationFrame(() => window.orbit.resizePanel(width, height, false));
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    document.querySelector('.widget-list-tabs .selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    document.querySelector('.widget-tasks')?.scrollTo(0, 0);
+  }, [selectedListId, expanded, creatingList, renamingListId]);
+
+  const suppressReorderClick = useRef(false);
   const expandedRef = useRef(false);
   const transitioning = useRef(false);
   const applyExpansion = useRef(false);
@@ -120,9 +215,8 @@ export function Widget() {
         setExpanded(false);
         setPinned(false);
         setOrbHidden(false);
-        setSelectedListId(null);
         setTimePickerOpen(false);
-        setTimerPopupOpen(false);
+        setTimerOpen(false);
         setCreatingList(false);
         setNewListName('');
         setRenamingListId(null);
@@ -163,11 +257,31 @@ export function Widget() {
     }
   }, [expanded, data?.placement]);
 
+  useLayoutEffect(() => {
+    if (!previousReorderPositions.current.size) return;
+    document.querySelectorAll<HTMLElement>('[data-reorder-kind][data-reorder-id]').forEach(element => {
+      const id = element.dataset.reorderId;
+      const before = id ? previousReorderPositions.current.get(id) : undefined;
+      if (!before) return;
+      element.getAnimations().filter(anim => anim.id === 'orbit-reorder').forEach(anim => anim.cancel());
+      const after = element.getBoundingClientRect();
+      const x = before.left - after.left;
+      const y = before.top - after.top;
+      if ((x || y) && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        element.animate([
+          { transform: `translate(${x}px, ${y}px)` },
+          { transform: 'translate(0, 0)' }
+        ], { id: 'orbit-reorder', duration: 190, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+      }
+    });
+    previousReorderPositions.current.clear();
+  }, [reorderPreview]);
+
   useEffect(() => {
     window.orbit.setWidgetTransientInteraction(
-      pinned || timePickerOpen || timerPopupOpen || creatingList || Boolean(renamingListId) || Boolean(editingTaskId)
+      pinned || timePickerOpen || timerOpen || creatingList || Boolean(renamingListId) || Boolean(editingTaskId)
     );
-  }, [pinned, timePickerOpen, timerPopupOpen, creatingList, renamingListId, editingTaskId]);
+  }, [pinned, timePickerOpen, timerOpen, creatingList, renamingListId, editingTaskId]);
 
   useEffect(() => {
     if (!creatingList) return;
@@ -196,18 +310,17 @@ export function Widget() {
     return () => cancelAnimationFrame(frame);
   }, [editingTaskId]);
 
-  const togglePanel = async (openTimerAfterExpand = false) => {
+  const togglePanel = async () => {
     if (transitioning.current) return;
     transitioning.current = true;
     setError('');
     try {
-      const opening = openTimerAfterExpand ? true : !expandedRef.current;
+      const opening = !expandedRef.current;
       if (!opening) {
         setPinned(false);
         setOrbHidden(false);
-        setSelectedListId(null);
         setTimePickerOpen(false);
-        setTimerPopupOpen(false);
+        setTimerOpen(false);
         setCreatingList(false);
         setNewListName('');
         setRenamingListId(null);
@@ -223,24 +336,6 @@ export function Widget() {
         if (opening) applyExpansion.current = true;
         else applyCollapse.current = true;
         setExpanded(opening);
-      }
-      if (openTimerAfterExpand && data) {
-        setTimePickerOpen(false);
-        setTimerTab(data.timer.mode);
-        const total = data.timer.durationSeconds;
-        const hrs = Math.floor(total / 3600);
-        const mins = Math.floor((total % 3600) / 60);
-        const secs = total % 60;
-        if (data.timer.mode === 'countdown') {
-          setCdHours(String(hrs));
-          setCdMinutes(String(mins));
-          setCdSeconds(String(secs));
-        } else {
-          setSwTargetHours(String(hrs));
-          setSwTargetMinutes(String(mins));
-          setSwTargetSeconds(String(secs));
-        }
-        setTimerPopupOpen(true);
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to change the widget panel.');
@@ -264,17 +359,19 @@ export function Widget() {
     if (event.button !== 0) return;
     if ((event.target as HTMLElement).closest('.orb-hover-controls')) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    window.orbit.beginWidgetDrag({ x: event.screenX, y: event.screenY });
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Native tracking continues. */ }
     pointer.current = { x: event.screenX, y: event.screenY, dragging: false, source: 'orb' };
   };
 
   const onPanelPointerDown = (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement;
-    if (target.closest('button, input, label, select, textarea, a, .widget-tasks, .orb-timer-popover, .scheduling-popup')) {
+    if (target.closest('button, input, label, select, textarea, a, .streak-calendar, .widget-tasks, .timer-panel, .scheduling-popup')) {
       return;
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
+    window.orbit.beginWidgetDrag({ x: event.screenX, y: event.screenY });
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Native tracking continues. */ }
     pointer.current = { x: event.screenX, y: event.screenY, dragging: false, source: 'panel' };
   };
 
@@ -283,7 +380,6 @@ export function Widget() {
     if (!active) return;
     if (!active.dragging && Math.hypot(event.screenX - active.x, event.screenY - active.y) > 4) {
       active.dragging = true;
-      window.orbit.beginWidgetDrag({ x: active.x, y: active.y });
     }
     if (active.dragging) window.orbit.moveWidgetDrag({ x: event.screenX, y: event.screenY });
   };
@@ -292,9 +388,8 @@ export function Widget() {
     const active = pointer.current;
     if (!active) return;
     pointer.current = null;
-    if (active.dragging) {
-      window.orbit.endWidgetDrag();
-    } else if (active.source === 'orb') {
+    window.orbit.endWidgetDrag();
+    if (!active.dragging && active.source === 'orb') {
       void togglePanel();
     }
   };
@@ -303,6 +398,182 @@ export function Widget() {
     pointer.current = null;
     window.orbit.endWidgetDrag();
   };
+
+  function clearReorderDrag() {
+    const active = reorderDrag.current;
+    if (active) window.clearTimeout(active.holdTimer);
+    reorderDrag.current = null;
+    setHeldReorder(null);
+    setDragGhost(null);
+    setReorderPreview(null);
+  }
+
+  function moveDragGhost(active: NonNullable<typeof reorderDrag.current>, clientX: number, clientY: number) {
+    setDragGhost({
+      kind: active.kind,
+      label: active.label,
+      x: clientX - active.offsetX,
+      y: clientY - active.offsetY,
+      width: active.width,
+      height: active.height
+    });
+  }
+
+  function previewReorder(kind: 'task' | 'list', draggedId: string, targetId: string): string[] | null {
+    const sourceIds = reorderPreview?.kind === kind
+      ? reorderPreview.ids
+      : kind === 'task'
+        ? visibleTasks.map(task => task.id)
+        : data?.lists.filter(list => list.id !== 'daily').map(list => list.id) ?? [];
+    const from = sourceIds.indexOf(draggedId);
+    const to = sourceIds.indexOf(targetId);
+    if (from < 0 || to < 0) return null;
+    previousReorderPositions.current = new Map(
+      [...document.querySelectorAll<HTMLElement>(`[data-reorder-kind="${kind}"][data-reorder-id]`)]
+        .map(element => [element.dataset.reorderId ?? '', element.getBoundingClientRect()])
+    );
+    const ids = [...sourceIds];
+    ids.splice(from, 1);
+    ids.splice(to, 0, draggedId);
+    setReorderPreview({ kind, ids, targetId });
+    return ids;
+  }
+
+  function commitReorder(active: NonNullable<typeof reorderDrag.current>) {
+    if (!data || !active.dragging) return;
+    const baseIds = active.kind === 'task'
+      ? visibleTasks.map(task => task.id)
+      : data.lists.filter(list => list.id !== 'daily').map(list => list.id);
+    const ids = active.orderedIds ?? [...baseIds];
+    if (!active.orderedIds) {
+      const from = ids.indexOf(active.id);
+      const to = ids.indexOf(active.targetId);
+      if (from < 0 || to < 0) return;
+      ids.splice(from, 1);
+      ids.splice(to, 0, active.id);
+    }
+    if (ids.every((id, index) => id === baseIds[index])) return;
+    suppressReorderClick.current = true;
+    window.setTimeout(() => { suppressReorderClick.current = false; }, 0);
+    // Commit the preview locally until the main process broadcasts the saved order.
+    setData(current => {
+      if (!current) return current;
+      const rank = (id: string) => ids.indexOf(id);
+      if (active.kind === 'list') return { ...current, lists: [...current.lists].sort((a,b) => rank(a.id) - rank(b.id)) };
+      const subset = current.tasks.filter(t => ids.includes(t.id)).sort((a,b) => rank(a.id) - rank(b.id));
+      let i = 0;
+      return { ...current, tasks: current.tasks.map(t => ids.includes(t.id) ? subset[i++] : t) };
+    });
+    void runAction(active.kind === 'task' ? window.orbit.reorderTasks(ids) : window.orbit.reorderLists(ids));
+  }
+
+  function beginReorderDrag(kind: 'task' | 'list', id: string, event: PointerEvent<HTMLElement>) {
+    const target = event.target as HTMLElement;
+    if (
+      event.button !== 0 ||
+      (kind === 'task' && target.closest('button, input, textarea')) ||
+      (kind === 'list' && target.closest('.delete-list-tab'))
+    ) return;
+    event.stopPropagation();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const active = {
+      kind,
+      id,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      held: false,
+      dragging: false,
+      targetId: id,
+      holdTimer: 0,
+      offsetX: event.clientX - bounds.left,
+      offsetY: event.clientY - bounds.top,
+      width: bounds.width,
+      height: bounds.height,
+      label: kind === 'task'
+        ? data?.tasks.find(task => task.id === id)?.title ?? ''
+        : data?.lists.find(list => list.id === id)?.name ?? ''
+    };
+    active.holdTimer = window.setTimeout(() => {
+      if (reorderDrag.current?.pointerId === event.pointerId) {
+        reorderDrag.current.held = true;
+        setHeldReorder({ kind, id });
+        moveDragGhost(reorderDrag.current, event.clientX, event.clientY);
+      }
+    }, 180);
+    reorderDrag.current = active;
+  }
+
+  function moveReorderDrag(event: PointerEvent<HTMLElement>) {
+    const active = reorderDrag.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    const moved = Math.hypot(event.clientX - active.startX, event.clientY - active.startY) > 5;
+    if (!active.dragging && moved) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      active.dragging = true;
+      setHeldReorder({ kind: active.kind, id: active.id });
+    }
+    if (!active.dragging) return;
+    event.preventDefault();
+    moveDragGhost(active, event.clientX, event.clientY);
+    const horizontal = active.kind === 'list';
+    const container = event.currentTarget;
+    const rect = container.getBoundingClientRect();
+    const pos = horizontal ? event.clientX : event.clientY;
+    const edge = pos < (horizontal ? rect.left : rect.top) + 18 ? -12 :
+      pos > (horizontal ? rect.right : rect.bottom) - 18 ? 12 : 0;
+    if (horizontal) container.scrollLeft += edge;
+    else container.scrollTop += edge;
+    const elements = Array.from(container.querySelectorAll<HTMLElement>('[data-reorder-id]'));
+    const from = elements.findIndex(el => el.dataset.reorderId === active.id);
+    if (from < 0) return;
+    // Measure layout positions, independent of the animated transforms.
+    const parent = elements[from].offsetParent as HTMLElement;
+    if (!parent) return;
+    const origin = parent.getBoundingClientRect();
+    const cursor = horizontal ? pos - origin.left + parent.scrollLeft : pos - origin.top + parent.scrollTop;
+    let to = from;
+    elements.forEach((el, i) => {
+      const start = horizontal ? el.offsetLeft : el.offsetTop;
+      const extent = horizontal ? el.offsetWidth : el.offsetHeight;
+      const middle = start + extent * (i < from ? 0.7 : 0.3);
+      if (i < from && cursor < middle) to = Math.min(i, to);
+      if (i > from && cursor > middle) to = Math.max(i, to);
+    });
+    if (from !== to) {
+      active.targetId = elements[to].dataset.reorderId!;
+      const ids = previewReorder(active.kind, active.id, active.targetId);
+      if (ids) active.orderedIds = ids;
+    }
+  }
+
+  useEffect(() => {
+    const reset = () => { if (reorderDrag.current) clearReorderDrag(); };
+    window.addEventListener('blur', reset);
+    window.addEventListener('pointerup', reset);
+    window.addEventListener('pointercancel', reset);
+    return () => {
+      window.removeEventListener('blur', reset);
+      window.removeEventListener('pointerup', reset);
+      window.removeEventListener('pointercancel', reset);
+    };
+  }, []);
+
+  function finishReorderDrag(event: PointerEvent<HTMLElement>) {
+    const active = reorderDrag.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    clearReorderDrag();
+    if (active.dragging) commitReorder(active);
+  }
+
+  function cancelReorderDrag(event: PointerEvent<HTMLElement>) {
+    const active = reorderDrag.current;
+    if (active?.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    clearReorderDrag();
+  }
 
   async function addTask(event: FormEvent) {
     event.preventDefault();
@@ -350,7 +621,7 @@ export function Widget() {
   function startEditTask(task: OrbitTask) {
     setError('');
     setTimePickerOpen(false);
-    setTimerPopupOpen(false);
+    setTimerOpen(false);
     setEditingTaskId(task.id);
     setEditTitle(task.title);
     if (task.startTime && task.endTime) {
@@ -449,7 +720,7 @@ export function Widget() {
 
   function startCreateList() {
     setError('');
-    setTimerPopupOpen(false);
+    setTimerOpen(false);
     setRenamingListId(null);
     setRenameListName('');
     setNewListName('');
@@ -487,7 +758,7 @@ export function Widget() {
 
   function startRenameList(list: OrbitList) {
     setError('');
-    setTimerPopupOpen(false);
+    setTimerOpen(false);
     setCreatingList(false);
     setNewListName('');
     setSelectedListId(list.id);
@@ -538,104 +809,6 @@ export function Widget() {
     }
   }
 
-  function toggleTimerPopover() {
-    setError('');
-    setTimePickerOpen(false);
-    if (!timerPopupOpen && data) {
-      setTimerTab(data.timer.mode);
-      const total = data.timer.durationSeconds;
-      const hrs = Math.floor(total / 3600);
-      const mins = Math.floor((total % 3600) / 60);
-      const secs = total % 60;
-      if (data.timer.mode === 'countdown') {
-        setCdHours(String(hrs));
-        setCdMinutes(String(mins));
-        setCdSeconds(String(secs));
-      } else {
-        setSwTargetHours(String(hrs));
-        setSwTargetMinutes(String(mins));
-        setSwTargetSeconds(String(secs));
-      }
-    }
-    setTimerPopupOpen(open => !open);
-  }
-
-  function parseHmsSeconds(h: string, m: string, s: string): number {
-    const hrs = Math.max(0, Math.min(23, Math.floor(Number(h) || 0)));
-    const mins = Math.max(0, Math.min(59, Math.floor(Number(m) || 0)));
-    const secs = Math.max(0, Math.min(59, Math.floor(Number(s) || 0)));
-    return hrs * 3600 + mins * 60 + secs;
-  }
-
-  async function handleStartConfiguredTimer(event?: FormEvent) {
-    event?.preventDefault();
-    setError('');
-    try {
-      if (timerTab === 'countdown') {
-        const totalSeconds = parseHmsSeconds(cdHours, cdMinutes, cdSeconds);
-        if (totalSeconds < 1) {
-          setError('Set at least 1 second for the countdown.');
-          return;
-        }
-        const isCurrentSamePaused =
-          data?.timer.mode === 'countdown' &&
-          !data.timer.running &&
-          data.timer.durationSeconds === totalSeconds &&
-          data.timer.remainingSeconds > 0 &&
-          data.timer.remainingSeconds < totalSeconds;
-        if (!isCurrentSamePaused) {
-          await window.orbit.configureTimer({ mode: 'countdown', durationSeconds: totalSeconds });
-        }
-        await window.orbit.startTimer();
-      } else {
-        const targetSeconds = parseHmsSeconds(swTargetHours, swTargetMinutes, swTargetSeconds);
-        const isCurrentSamePaused =
-          data?.timer.mode === 'stopwatch' &&
-          !data.timer.running &&
-          data.timer.durationSeconds === targetSeconds &&
-          data.timer.elapsedSeconds > 0;
-        if (!isCurrentSamePaused) {
-          await window.orbit.configureTimer({ mode: 'stopwatch', durationSeconds: targetSeconds });
-        }
-        await window.orbit.startTimer();
-      }
-      await syncFromStorage();
-      setTimerPopupOpen(false);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to start timer.');
-    }
-  }
-
-  async function handleResumeActiveTimer() {
-    setError('');
-    try {
-      await window.orbit.startTimer();
-      await syncFromStorage();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to resume timer.');
-    }
-  }
-
-  async function handlePauseTimer() {
-    setError('');
-    try {
-      await window.orbit.pauseTimer();
-      await syncFromStorage();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to pause timer.');
-    }
-  }
-
-  async function handleResetTimer() {
-    setError('');
-    try {
-      await window.orbit.resetTimer();
-      await syncFromStorage();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to reset timer.');
-    }
-  }
-
   async function runAction(action: Promise<unknown>) {
     setError('');
     try {
@@ -654,17 +827,20 @@ export function Widget() {
   const visibleTasks = selectedListId
     ? data.tasks.filter(task => task.listId === selectedListId)
     : data.tasks.filter(task => task.listId === 'daily' && isTaskScheduledForDate(task, today));
-  const analytics = calculateProductivityAnalytics(data, now, activeListId);
+  const orderedVisibleTasks = reorderPreview?.kind === 'task'
+    ? reorderPreview.ids.map(id => visibleTasks.find(task => task.id === id)).filter((task): task is OrbitTask => Boolean(task))
+    : visibleTasks;
+  const customLists = data.lists.filter(list => list.id !== 'daily');
+  const orderedCustomLists = reorderPreview?.kind === 'list'
+    ? reorderPreview.ids.map(id => customLists.find(list => list.id === id)).filter((list): list is OrbitList => Boolean(list))
+    : customLists;
+  const streak = overallStreak(data.history, now);
   const orbPercent = calculateListDayProgress(data, now, activeListId).percent;
 
   const timer = data.timer;
-  const isCountdownActive =
-    timer.mode === 'countdown' &&
-    (timer.running || (timer.remainingSeconds > 0 && timer.remainingSeconds < timer.durationSeconds));
-  const isStopwatchActive =
-    timer.mode === 'stopwatch' &&
-    (timer.running || timer.elapsedSeconds > 0);
-  const isTimerShowingInOrb = isCountdownActive || isStopwatchActive;
+  const isTimerShowingInOrb = Boolean(timer.active || timer.running);
+  const isCountdownActive = isTimerShowingInOrb && timer.mode !== 'stopwatch';
+  const isStopwatchActive = isTimerShowingInOrb && timer.mode === 'stopwatch';
 
   let orbLabel = `${orbPercent}%`;
   let orbRatio = orbPercent / 100;
@@ -676,12 +852,13 @@ export function Widget() {
     orbRatio = timer.durationSeconds > 0 ? Math.max(0, Math.min(1, timer.remainingSeconds / timer.durationSeconds)) : 0;
   } else if (isStopwatchActive) {
     orbHasHours = timer.elapsedSeconds >= 3600 || timer.durationSeconds >= 3600;
-    orbLabel = formatClockDisplay(timer.elapsedSeconds, timer.elapsedSeconds >= 3600);
+    orbHasHours = timer.elapsedSeconds >= 3600;
+    orbLabel = formatClockDisplay(timer.elapsedSeconds, orbHasHours);
     const cycle = timer.durationSeconds > 0 ? timer.durationSeconds : 3600;
     orbRatio = Math.max(0, Math.min(1, (timer.elapsedSeconds % cycle) / cycle || (timer.elapsedSeconds > 0 && timer.elapsedSeconds % cycle === 0 ? 1 : 0)));
   }
 
-  const size = data.placement.orbSize ?? data.settings.customOrbSize ?? (data.settings.widgetSize === 'small' ? 74 : data.settings.widgetSize === 'large' ? 680 : 116);
+  const size = data.placement.orbSize ?? data.settings.customOrbSize ?? (data.settings.widgetSize === 'small' ? 48 : data.settings.widgetSize === 'large' ? 680 : 116);
   const miniIconSize = Math.max(10, Math.min(15, Math.round(size * 0.125)));
   const ringRadius = 47.4;
   const circumference = 2 * Math.PI * ringRadius;
@@ -698,6 +875,8 @@ export function Widget() {
   const activePreset = getRecurrencePreset(recurrence, customMode);
   const editPreset = getRecurrencePreset(editRecurrence, editCustomMode);
   const rootStyle = {
+    '--compact-width': (data.settings.taskStrip ? taskStripSize.width : size) + 'px',
+    '--compact-height': (data.settings.taskStrip ? taskStripSize.height : size) + 'px',
     '--widget-size': `${size}px`,
     '--widget-opacity': data.settings.widgetOpacity / 100,
     '--orb-left': expanded ? `${data.placement.orbX}px` : '0px',
@@ -710,6 +889,7 @@ export function Widget() {
   } as React.CSSProperties;
 
   return <div
+    data-theme={data.settings.theme}
     className={`widget-root ${expanded ? 'expanded' : ''} ${expanded && !data.placement.panelRight ? 'panel-on-left' : ''}`}
     style={rootStyle}
     onPointerDown={event => {
@@ -719,10 +899,16 @@ export function Widget() {
     {!orbHidden && <div
       role="button"
       tabIndex={0}
-      className={`orb ${isTimerShowingInOrb ? 'timer-active' : ''}`}
+      className={`orb ${data.settings.taskStrip ? 'daily-strip' : isTimerShowingInOrb ? 'timer-active' : ''}`}
+      data-effect={data.settings.slideEffect}
+      onMouseEnter={() => setHovered(true)}
       aria-label={expanded ? 'Close task panel' : 'Open task panel'}
       aria-expanded={expanded}
       onPointerDown={onOrbPointerDown}
+      onContextMenu={event => {
+        event.preventDefault();
+        window.orbit.showWidgetContextMenu();
+      }}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
@@ -734,6 +920,7 @@ export function Widget() {
         event.currentTarget.style.setProperty('--tilt-y', `${x * 6}deg`);
       }}
       onMouseLeave={event => {
+        setHovered(false);
         event.currentTarget.style.setProperty('--tilt-x', '0deg');
         event.currentTarget.style.setProperty('--tilt-y', '0deg');
       }}
@@ -745,6 +932,7 @@ export function Widget() {
         }
       }}
     >
+      {data.settings.taskStrip ? <DailyStrip data={data} today={today} paused={paused} /> : <>
       {data.settings.showProgressRing && <svg className="orb-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
         <circle className="orb-track" cx="50" cy="50" r={ringRadius} />
         <circle
@@ -758,7 +946,10 @@ export function Widget() {
           }}
         />
       </svg>}
-      <span className={isTimerShowingInOrb ? (orbHasHours ? 'orb-timer-text compact' : 'orb-timer-text') : ''}>{orbLabel}</span>
+      {isTimerShowingInOrb ? <span className={orbHasHours ? 'orb-timer-text compact' : 'orb-timer-text'}>{orbLabel}</span>
+        : streakSlide ? <span key="streak" className="orb-slide orb-days" title={'Daily · Best ' + streak.max}>
+          <Flame size="1em" aria-hidden="true" />{streak.current}
+        </span> : <span key="percent" className="orb-slide">{orbLabel}</span>}
       {isTimerShowingInOrb && (
         <div
           className="orb-hover-controls"
@@ -770,11 +961,11 @@ export function Widget() {
           <button
             type="button"
             className="orb-mini-btn"
-            title="Change timer"
-            aria-label="Change timer"
-            onClick={() => { void togglePanel(true); }}
+            title="Stop timer"
+            aria-label="Stop timer"
+            onClick={() => { void runAction(window.orbit.stopTimer()); }}
           >
-            <SlidersHorizontal size={miniIconSize} strokeWidth={2} />
+            <Square size={miniIconSize} fill="currentColor" />
           </button>
           <button
             type="button"
@@ -782,8 +973,7 @@ export function Widget() {
             title={timer.running ? 'Pause timer' : 'Resume timer'}
             aria-label={timer.running ? 'Pause timer' : 'Resume timer'}
             onClick={() => {
-              if (timer.running) void handlePauseTimer();
-              else void handleResumeActiveTimer();
+              void runAction(timer.running ? window.orbit.pauseTimer() : window.orbit.startTimer());
             }}
           >
             {timer.running ? <Pause size={miniIconSize} strokeWidth={2.2} /> : <Play size={miniIconSize} strokeWidth={2.2} />}
@@ -793,12 +983,13 @@ export function Widget() {
             className="orb-mini-btn"
             title="Reset timer"
             aria-label="Reset timer"
-            onClick={() => { void handleResetTimer(); }}
+            onClick={() => { void runAction(window.orbit.resetTimer()); }}
           >
             <RotateCcw size={miniIconSize} strokeWidth={2} />
           </button>
         </div>
       )}
+      </>}
     </div>}
     {expanded && <section
       className={`widget-panel ${pinned ? 'pinned' : ''}`}
@@ -857,22 +1048,28 @@ export function Widget() {
             </button>
           </form>
         ) : (
-          <nav className="widget-list-tabs" aria-label="Task lists">
+          <nav onClickCapture={() => { setTimerOpen(false); setCalendar(false); }} onPointerMove={moveReorderDrag} onPointerUp={finishReorderDrag} onPointerCancel={cancelReorderDrag} onLostPointerCapture={cancelReorderDrag} onWheel={event => { event.currentTarget.scrollLeft += event.deltaY; }} className="widget-list-tabs" aria-label="Task lists">
             <button
               type="button"
+              style={itemColor(data.lists.find(list => list.id === 'daily'), true)}
               className={`list-tab ${selectedListId === null ? 'selected' : ''}`}
               onClick={() => setSelectedListId(null)}
-            >My Day</button>
-            {data.lists.filter(list => list.id !== 'daily').map(list => (
+            >Daily</button>
+            {orderedCustomLists.map(list => (
               <div
                 key={list.id}
-                className={`list-tab-item ${selectedListId === list.id ? 'selected' : ''}`}
-                onDoubleClick={() => startRenameList(list)}
+                className={`list-tab-item ${selectedListId === list.id ? 'selected' : ''} ${heldReorder?.kind === 'list' && heldReorder.id === list.id ? 'reorder-lifted' : ''} ${reorderPreview?.kind === 'list' && reorderPreview.targetId === list.id ? 'reorder-drop-target' : ''}`}
+                style={itemColor(list, true)}
+                data-reorder-kind="list"
+                data-reorder-id={list.id}
+                onPointerDown={event => beginReorderDrag('list', list.id, event)}
+                onClick={() => { if (!suppressReorderClick.current) setSelectedListId(list.id); }}
+                onDoubleClick={event => { if (!(event.target as HTMLElement).closest('.delete-list-tab')) startRenameList(list); }}
               >
                 <button
                   type="button"
                   className="list-tab-name"
-                  onClick={() => setSelectedListId(list.id)}
+                  aria-pressed={selectedListId === list.id}
                   title={`${list.name} (double-click to rename)`}
                 >{list.name}</button>
                 <button
@@ -889,7 +1086,7 @@ export function Widget() {
             ))}
           </nav>
         )}
-        <button type="button" className="add-list-button" aria-label="Create a list" title="Create a list" onClick={startCreateList}>
+        <button type="button" className="add-list-button" aria-label="Create a list" title="Create a list" onClick={() => { setCalendar(false); setTimerOpen(false); startCreateList(); }}>
           <Plus size={15} />
         </button>
         <button
@@ -903,175 +1100,26 @@ export function Widget() {
         </button>
         <button
           type="button"
-          className={`timer-header-button ${timerPopupOpen || isTimerShowingInOrb ? 'active' : ''}`}
+          className={`timer-header-button ${timerOpen || isTimerShowingInOrb ? 'active' : ''}`}
           aria-label="Focus & study timer"
           title="Focus & study timer"
-          onClick={toggleTimerPopover}
+          aria-expanded={timerOpen}
+          onClick={() => { setCalendar(false); setError(''); setTimePickerOpen(false); setTimerOpen(open => !open); }}
         >
           <Timer size={14} />
+        </button>
+        <button type="button" className={'timer-header-button' + (calendar ? ' active' : '')}
+          aria-label="Daily streak calendar" aria-expanded={calendar} title="Daily streak calendar"
+          onClick={() => { setTimePickerOpen(false); setTimerOpen(false); setCalendar(value => !value); }}>
+          <CalendarDays size={14} />
         </button>
         <button type="button" className="open-dashboard-button" aria-label="Open Orbit" title="Open Orbit" onClick={() => window.orbit.openDashboard()}>
           <ExternalLink size={14} />
         </button>
       </header>
 
-      {timerPopupOpen && (
-        <div
-          className="orb-timer-popover"
-          role="dialog"
-          aria-label="Orb timer controls"
-          onKeyDown={event => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              setTimerPopupOpen(false);
-            }
-          }}
-        >
-          <div className="orb-timer-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={timerTab === 'countdown'}
-              className={timerTab === 'countdown' ? 'selected' : ''}
-              onClick={() => { setError(''); setTimerTab('countdown'); }}
-            >Countdown</button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={timerTab === 'stopwatch'}
-              className={timerTab === 'stopwatch' ? 'selected' : ''}
-              onClick={() => { setError(''); setTimerTab('stopwatch'); }}
-            >Study Timer</button>
-          </div>
-
-          {timerTab === 'countdown' ? (
-            <form className="orb-timer-body" onSubmit={handleStartConfiguredTimer}>
-              <div className="orb-timer-caption">Pomodoro / Question countdown</div>
-              <div className="hms-grid">
-                <label>
-                  <span>Hr</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={23}
-                    value={cdHours}
-                    onChange={event => setCdHours(event.target.value)}
-                  />
-                </label>
-                <label>
-                  <span>Min</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={59}
-                    value={cdMinutes}
-                    onChange={event => setCdMinutes(event.target.value)}
-                  />
-                </label>
-                <label>
-                  <span>Sec</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={59}
-                    value={cdSeconds}
-                    onChange={event => setCdSeconds(event.target.value)}
-                  />
-                </label>
-              </div>
-              <div className="orb-timer-presets">
-                {[
-                  { label: '5m', h: '0', m: '5', s: '0' },
-                  { label: '25m', h: '0', m: '25', s: '0' },
-                  { label: '45m', h: '0', m: '45', s: '0' },
-                  { label: '1h', h: '1', m: '0', s: '0' }
-                ].map(preset => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setCdHours(preset.h);
-                      setCdMinutes(preset.m);
-                      setCdSeconds(preset.s);
-                    }}
-                  >{preset.label}</button>
-                ))}
-              </div>
-              <div className="orb-timer-actions">
-                {timer.mode === 'countdown' && timer.running ? (
-                  <button type="button" className="secondary-btn" onClick={() => { void handlePauseTimer(); }}>
-                    <Pause size={12} /> Pause
-                  </button>
-                ) : (
-                  <button type="submit" className="primary-btn">
-                    <Play size={12} /> {timer.mode === 'countdown' && timer.remainingSeconds > 0 && timer.remainingSeconds < timer.durationSeconds ? 'Resume' : 'Start'}
-                  </button>
-                )}
-                <button type="button" className="secondary-btn" onClick={() => { void handleResetTimer(); }} title="Reset & show task %">
-                  <RotateCcw size={12} /> Reset
-                </button>
-              </div>
-            </form>
-          ) : (
-            <form className="orb-timer-body" onSubmit={handleStartConfiguredTimer}>
-              <div className="orb-timer-caption">Target study duration (optional)</div>
-              <div className="hms-grid">
-                <label>
-                  <span>Hr</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={23}
-                    value={swTargetHours}
-                    onChange={event => setSwTargetHours(event.target.value)}
-                  />
-                </label>
-                <label>
-                  <span>Min</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={59}
-                    value={swTargetMinutes}
-                    onChange={event => setSwTargetMinutes(event.target.value)}
-                  />
-                </label>
-                <label>
-                  <span>Sec</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={59}
-                    value={swTargetSeconds}
-                    onChange={event => setSwTargetSeconds(event.target.value)}
-                  />
-                </label>
-              </div>
-              <div className="orb-timer-status">
-                Studied: <strong>{formatClockDisplay(timer.mode === 'stopwatch' ? timer.elapsedSeconds : 0, true)}</strong>
-                {parseHmsSeconds(swTargetHours, swTargetMinutes, swTargetSeconds) > 0 && (
-                  <> / {formatClockDisplay(parseHmsSeconds(swTargetHours, swTargetMinutes, swTargetSeconds), true)}</>
-                )}
-              </div>
-              <div className="orb-timer-actions">
-                {timer.mode === 'stopwatch' && timer.running ? (
-                  <button type="button" className="secondary-btn" onClick={() => { void handlePauseTimer(); }}>
-                    <Pause size={12} /> Pause
-                  </button>
-                ) : (
-                  <button type="submit" className="primary-btn">
-                    <Play size={12} /> {timer.mode === 'stopwatch' && timer.elapsedSeconds > 0 ? 'Resume' : 'Start'}
-                  </button>
-                )}
-                <button type="button" className="secondary-btn" onClick={() => { void handleResetTimer(); }} title="Reset & show task %">
-                  <RotateCcw size={12} /> Reset
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      )}
-
+      {timerOpen ? <TimerPanel timer={timer} minutes={data.settings.defaultTimerMinutes}
+        close={() => setTimerOpen(false)} /> : calendar ? <StreakCalendar data={data} close={() => setCalendar(false)} /> : <>
       <div className="widget-add-wrap">
         <form className="widget-add" onSubmit={addTask}>
           <input
@@ -1091,7 +1139,7 @@ export function Widget() {
             onClick={() => {
               setStartTime(selectedTime?.startTime ?? '07:00');
               setEndTime(selectedTime?.endTime ?? '08:00');
-              setTimerPopupOpen(false);
+              setTimerOpen(false);
               setTimePickerOpen(open => !open);
               setError('');
             }}
@@ -1177,8 +1225,8 @@ export function Widget() {
           </div>
         </div>}
       </div>
-      <div className="widget-tasks" aria-label="Tasks">
-        {visibleTasks.length ? visibleTasks.map(task => {
+      <div onPointerMove={moveReorderDrag} onPointerUp={finishReorderDrag} onPointerCancel={cancelReorderDrag} onLostPointerCapture={cancelReorderDrag} className="widget-tasks" aria-label="Tasks">
+        {orderedVisibleTasks.length ? orderedVisibleTasks.map(task => {
           if (editingTaskId === task.id) {
             return (
               <form
@@ -1309,9 +1357,15 @@ export function Widget() {
             ? formatTimeRange(task.startTime, task.endTime)
             : task.time ? formatTaskTime(task.time) : '';
           return <div
-            className={`widget-task ${done ? 'done' : ''}`}
+            className={`widget-task ${done ? 'done' : ''} ${heldReorder?.kind === 'task' && heldReorder.id === task.id ? 'reorder-lifted' : ''} ${reorderPreview?.kind === 'task' && reorderPreview.targetId === task.id ? 'reorder-drop-target' : ''}`}
             key={task.id}
-            onDoubleClick={() => startEditTask(task)}
+            style={itemColor(task)}
+            data-reorder-kind="task"
+            data-reorder-id={task.id}
+            onPointerDown={event => beginReorderDrag('task', task.id, event)}
+            onDoubleClick={() => {
+              if (!suppressReorderClick.current) startEditTask(task);
+            }}
             title="Double-click to edit task"
           >
             <button
@@ -1325,63 +1379,39 @@ export function Widget() {
           </div>;
         }) : <p className="empty-state">No tasks yet. Add one above.</p>}
       </div>
-      <WidgetAnalytics analytics={analytics} />
+
+      </>}
+      <button type="button" className="panel-edge" tabIndex={-1} aria-label="Resize panel width"
+        onPointerDown={event => beginResize(event, true)}
+        onPointerMove={event => resizePanel(event, false)}
+        onPointerUp={event => resizePanel(event, true)}
+        onPointerCancel={cancelResize} />
+      <button type="button" className="panel-resize" aria-label="Resize task panel"
+        title="Drag to resize · Double-click to reset"
+        onDoubleClick={() => window.orbit.resizePanel(390, 560, true)}
+        onKeyDown={event => {
+          const dx = event.key === 'ArrowRight' ? 20 : event.key === 'ArrowLeft' ? -20 : 0;
+          const dy = event.key === 'ArrowDown' ? 20 : event.key === 'ArrowUp' ? -20 : 0;
+          if (dx || dy) {
+            event.preventDefault();
+            window.orbit.resizePanel(data.placement.panelWidth + dx, data.placement.panelHeight + dy, true);
+          }
+        }}
+        onPointerDown={event => beginResize(event, false)}
+        onPointerMove={event => resizePanel(event, false)}
+        onPointerUp={event => resizePanel(event, true)}
+        onPointerCancel={cancelResize} />
       {error && <div className="widget-error" role="alert">{error}</div>}
     </section>}
+    {dragGhost && createPortal(
+      <div
+        className={`reorder-drag-ghost ${dragGhost.kind}`}
+        style={{ left: dragGhost.x, top: dragGhost.y, width: dragGhost.width, height: dragGhost.height }}
+        aria-hidden="true"
+      >
+        <span>{dragGhost.label}</span>
+      </div>,
+      document.body
+    )}
   </div>;
-}
-
-function WidgetAnalytics({ analytics }: { analytics: ReturnType<typeof calculateProductivityAnalytics> }) {
-  const cards = [
-    { label: 'MONTHLY PROGRESS', progress: analytics.monthly },
-    { label: 'WEEKLY PROGRESS', progress: analytics.weekly },
-    { label: 'DAILY PROGRESS', progress: analytics.daily }
-  ];
-
-  const currentStreak = analytics.myDayCurrentStreak;
-  const maxStreak = analytics.myDayMaxStreak;
-
-  return <footer className="widget-analytics" aria-label="Productivity statistics">
-    <div className="analytics-cards">
-      {cards.map(({ label, progress }) => {
-        const circumference = 2 * Math.PI * 20;
-        return <article className="analytics-card" key={label}>
-          <div className="analytics-ring" role="img" aria-label={`${label} progress: ${progress.percent}%`}>
-            <svg viewBox="0 0 48 48" aria-hidden="true">
-              <circle className="analytics-ring-track" cx="24" cy="24" r="20" />
-              <circle className="analytics-ring-progress" cx="24" cy="24" r="20" style={{
-                strokeDasharray: circumference,
-                strokeDashoffset: circumference * (1 - progress.percent / 100)
-              }} />
-            </svg>
-            <span>{progress.percent}%</span>
-          </div>
-          <strong>{label}</strong>
-        </article>;
-      })}
-    </div>
-    <section
-      className="streak-card"
-      tabIndex={0}
-      aria-label={`My Day Active Streak: ${currentStreak} ${currentStreak === 1 ? 'day' : 'days'}, Max Streak: ${maxStreak} ${maxStreak === 1 ? 'day' : 'days'}`}
-    >
-      <div className="streak-card-head">
-        <strong>Active Streaks</strong>
-        <span className={`streak-fire-badge ${currentStreak > 0 ? 'lit' : ''}`}>
-          <Flame size={11} />
-          <span>{currentStreak} {currentStreak === 1 ? 'day' : 'days'}</span>
-        </span>
-      </div>
-      <div className="streak-tooltip" role="tooltip">
-        <div><span>Current Streak:</span> <b>{currentStreak} {currentStreak === 1 ? 'day' : 'days'}</b></div>
-        <div><span>Max Streak:</span> <b>{maxStreak} {maxStreak === 1 ? 'day' : 'days'}</b></div>
-      </div>
-      {analytics.activeStreaks.length
-        ? <ul>{analytics.activeStreaks.slice(0, 2).map(streak => <li key={streak.taskId}>
-          <span title={streak.title}>{streak.title}</span>
-          <small>🔥 {streak.days}d</small>
-        </li>)}</ul>
-        : <p>Complete My Day habits daily to build your streak.</p>}
-    </section>
-  </footer>;
 }

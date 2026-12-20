@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Widget } from './components/Widget';
 import { Dashboard } from './components/Dashboard';
 import './styles/global.css';
+import './themes.css';
 
 document.documentElement.classList.toggle('widget-window', location.hash === '#widget');
 

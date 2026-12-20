@@ -11,6 +11,7 @@
     "dist:win": "npm run build && electron-builder --win portable"
   },
   "dependencies": {
+    "koffi": "^3.5.1",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -32,9 +33,14 @@
     "directories": {
       "buildResources": "build"
     },
-    "files": ["out/**/*", "package.json"],
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
     "win": {
-      "target": ["portable"],
+      "target": [
+        "portable"
+      ],
       "icon": "build/icon.ico",
       "artifactName": "${productName}.${ext}"
     }

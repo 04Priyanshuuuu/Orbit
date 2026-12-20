@@ -67,7 +67,7 @@ It quietly sits on your desktop, keeping your progress visible without interrupt
 A minimal widget designed to stay out of your way.
 
 - Live task completion ring
-- Dynamic resizing from **74px** to full focus mode
+- Dynamic resizing from **48px** to full focus mode
 - Always-on-top or desktop-layer mode
 - Remembers position across restarts
 - Multi-monitor positioning support
@@ -96,7 +96,7 @@ Turn focused work into measurable sessions.
 
 Keep your day organized without a bulky task manager.
 
-- My Day & custom lists
+- Daily & custom lists
 - Create, rename & delete lists
 - Inline task editing
 - Optional start & end times
@@ -206,8 +206,9 @@ Move around Orbit without reaching for your mouse.
 | Shortcut | Action |
 |---|---|
 | `Ctrl + Alt + Space` | Toggle widget visibility |
-| `Ctrl + Shift + Z` | Increase orb size |
-| `Ctrl + Shift + X` | Decrease orb size |
+| `Ctrl + Shift + Z` | Increase orb size by 4 px |
+| `Ctrl + Shift + X` | Decrease orb size by 4 px |
+| `Ctrl + Shift + C` | Switch between circular orb and Daily task strip |
 | `Ctrl + Shift + Space` | Toggle Always on Top / Desktop Only mode |
 
 <details>

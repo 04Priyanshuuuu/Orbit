@@ -1,3 +1,4 @@
+import { createdDay, overallStreak, taskStreak } from './streaks';
 import { isTaskScheduledForDate } from './taskInput';
 
 const dateKey = (date: Date) =>
@@ -40,7 +41,7 @@ function getScheduledTasksForList(tasks: OrbitTask[], key: string, listId: strin
   const createdCutoff = key;
   const filtered = tasks.filter(task => {
     if (listId !== null && task.listId !== listId) return false;
-    const createdKey = typeof task.createdAt === 'string' ? task.createdAt.slice(0, 10) : '';
+    const createdKey = createdDay(task);
     if (createdKey && createdKey > createdCutoff) return false;
     return isTaskScheduledForDate(task, key);
   });
@@ -48,6 +49,12 @@ function getScheduledTasksForList(tasks: OrbitTask[], key: string, listId: strin
 }
 
 function calculateDayTotals(data: OrbitData, key: string, listId: string | null): { completed: number; total: number } {
+  const record = data.history[key];
+  if (record && (listId === 'daily' || listId === null)) {
+    const others = listId === null ? getScheduledTasksForList(data.tasks, key, null).filter(t => t.listId !== 'daily') : [];
+    return {total: record.totalTasks + others.length,
+      completed: record.completedTasks + others.filter(t => data.completions[key]?.[t.id]).length};
+  }
   const scheduled = getScheduledTasksForList(data.tasks, key, listId);
   const completed = scheduled.filter(task => data.completions[key]?.[task.id] === true).length;
   return { completed, total: scheduled.length };
@@ -66,107 +73,6 @@ function summarizeDates(data: OrbitData, dates: Date[], listId: string | null): 
     total,
     percent: total ? Math.round(completed / total * 100) : 0
   };
-}
-
-function calculateTaskStreaks(task: OrbitTask, completions: OrbitData['completions'], today: Date): { current: number; max: number } {
-  const todayKey = dateKey(today);
-  const createdKey = typeof task.createdAt === 'string' ? task.createdAt.slice(0, 10) : '';
-  let cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  let current = 0;
-
-  for (let checked = 0; checked < 366; checked++) {
-    const key = dateKey(cursor);
-    if (createdKey && key < createdKey) break;
-    if (!isTaskScheduledForDate(task, key)) {
-      cursor = addDays(cursor, -1);
-      continue;
-    }
-    if (completions[key]?.[task.id] === true) {
-      current++;
-      cursor = addDays(cursor, -1);
-      continue;
-    }
-    if (key === todayKey) {
-      cursor = addDays(cursor, -1);
-      continue;
-    }
-    break;
-  }
-
-  // Historical max streak up to 366 days back
-  let max = current;
-  let running = 0;
-  const startCursor = addDays(today, -365);
-  for (let offset = 0; offset <= 365; offset++) {
-    const day = addDays(startCursor, offset);
-    const key = dateKey(day);
-    if (createdKey && key < createdKey) continue;
-    if (!isTaskScheduledForDate(task, key)) continue;
-    if (completions[key]?.[task.id] === true) {
-      running++;
-      if (running > max) max = running;
-    } else if (key !== todayKey) {
-      running = 0;
-    }
-  }
-
-  return { current, max };
-}
-
-function calculateMyDayHabitStreaks(data: OrbitData, today: Date): { current: number; max: number } {
-  const habitTasks = data.tasks.filter(task => task.listId === 'daily' && task.recurrence?.type !== 'once');
-  if (!habitTasks.length) return { current: 0, max: 0 };
-
-  const todayKey = dateKey(today);
-  const isDayHabitComplete = (day: Date, key: string): 'complete' | 'skip' | 'incomplete' => {
-    const scheduled = habitTasks.filter(task => {
-      const createdKey = typeof task.createdAt === 'string' ? task.createdAt.slice(0, 10) : '';
-      if (createdKey && createdKey > key) return false;
-      return isTaskScheduledForDate(task, key);
-    });
-    if (!scheduled.length) return 'skip';
-    const allDone = scheduled.every(task => data.completions[key]?.[task.id] === true);
-    return allDone ? 'complete' : 'incomplete';
-  };
-
-  let current = 0;
-  let cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  for (let checked = 0; checked < 366; checked++) {
-    const key = dateKey(cursor);
-    const status = isDayHabitComplete(cursor, key);
-    if (status === 'skip') {
-      cursor = addDays(cursor, -1);
-      continue;
-    }
-    if (status === 'complete') {
-      current++;
-      cursor = addDays(cursor, -1);
-      continue;
-    }
-    if (key === todayKey) {
-      cursor = addDays(cursor, -1);
-      continue;
-    }
-    break;
-  }
-
-  let max = current;
-  let running = 0;
-  const startCursor = addDays(today, -365);
-  for (let offset = 0; offset <= 365; offset++) {
-    const day = addDays(startCursor, offset);
-    const key = dateKey(day);
-    const status = isDayHabitComplete(day, key);
-    if (status === 'skip') continue;
-    if (status === 'complete') {
-      running++;
-      if (running > max) max = running;
-    } else if (key !== todayKey) {
-      running = 0;
-    }
-  }
-
-  return { current, max };
 }
 
 export function calculateListDayProgress(data: OrbitData, date: Date, listId: string | null): PeriodProgress {
@@ -192,11 +98,11 @@ export function calculateProductivityAnalytics(
   );
   const monthly = summarizeDates(data, monthDates, listId);
 
-  // Active Streaks always reflects My Day ('daily') recurring habits
   const activeStreaks = data.tasks
-    .filter(task => task.listId === 'daily' && task.recurrence?.type !== 'once')
+    .filter(task => task.listId === 'daily' && (task.recurrence?.type !== 'once' ||
+      task.recurrence.date >= dateKey(addDays(today, -9))))
     .map(task => {
-      const { current, max } = calculateTaskStreaks(task, data.completions, today);
+      const { current, max } = taskStreak(task, data, today);
       return {
         taskId: task.id,
         title: task.title,
@@ -204,10 +110,9 @@ export function calculateProductivityAnalytics(
         maxDays: max
       };
     })
-    .filter(streak => streak.days > 0 || streak.maxDays > 0)
     .sort((left, right) => right.days - left.days || right.maxDays - left.maxDays || left.title.localeCompare(right.title));
 
-  const myDayStreaks = calculateMyDayHabitStreaks(data, today);
+  const myDayStreaks = overallStreak(data.history, today);
 
   return {
     daily,

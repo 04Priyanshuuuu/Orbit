@@ -1,12 +1,13 @@
 /// <reference types="vite/client" />
 
 declare global {
-  type OrbitList = { id: string; name: string };
+  type OrbitList = { id: string; name: string; colorIndex?: number };
   type TaskRecurrence =
     | { type: 'once'; date: string }
     | { type: 'daily' }
     | { type: 'weekly'; days: number[] };
   type OrbitTask = {
+    colorIndex?: number;
     id: string;
     listId: string;
     title: string;
@@ -34,21 +35,35 @@ declare global {
     recurrence: TaskRecurrence;
   };
   type OrbitSettings = {
+    panelWidth?: number;
+    panelHeight?: number;
+    theme: 'glass' | 'colorful' | 'blend';
+    taskStrip?: boolean;
+    taskSeconds: number;
+    orbSeconds: number;
+    orbDisplay: 'both' | 'percent' | 'streak';
+    slideEffect: 'slide' | 'fade' | 'none';
+    pauseOnHover: boolean;
+    stripFontSize: number;
     widgetX: number;
     widgetY: number;
     widgetSize: 'small' | 'medium' | 'large';
     customOrbSize?: number;
     widgetOpacity: number;
     showProgressRing: boolean;
+    showWidgetAnalytics?: boolean;
     alwaysOnTop: boolean;
     desktopOnly: boolean;
+    desktopModeInitialized?: boolean;
     rememberPosition: boolean;
     startWithWindows: boolean;
     defaultTimerMinutes: number;
     timerSound: boolean;
   };
   type OrbitTimer = {
-    mode: 'countdown' | 'stopwatch';
+    active?: boolean;
+    pausedMs?: number;
+    mode: 'focus' | 'countdown' | 'stopwatch';
     durationSeconds: number;
     remainingSeconds: number;
     elapsedSeconds: number;
@@ -62,7 +77,15 @@ declare global {
     percentage: number;
     taskIds?: string[];
   };
+  type DeletedItem = {
+    id: string;
+    list?: OrbitList;
+    tasks: OrbitTask[];
+    index: number;
+    completions: Record<string, Record<string, boolean>>;
+  };
   type OrbitData = {
+    trash?: DeletedItem[];
     lists: OrbitList[];
     tasks: OrbitTask[];
     completions: Record<string, Record<string, boolean>>;
@@ -95,28 +118,36 @@ declare global {
       updateTask: (id: string, patch: OrbitTaskPatch) => Promise<OrbitTask>;
       toggleTask: (id: string) => Promise<void>;
       removeTask: (id: string) => Promise<void>;
+      reorderTasks: (orderedIds: string[]) => Promise<void>;
       addList: (name: string) => Promise<OrbitList>;
       renameList: (id: string, name: string) => Promise<OrbitList>;
       removeList: (id: string) => Promise<void>;
+      reorderLists: (orderedIds: string[]) => Promise<void>;
       updateSettings: (patch: Partial<OrbitSettings>) => Promise<OrbitSettings>;
       resetPosition: () => Promise<boolean>;
       resetSettings: () => Promise<OrbitSettings>;
       setTimerDuration: (minutes: number) => Promise<void>;
-      configureTimer: (config: { mode: 'countdown' | 'stopwatch'; durationSeconds: number }) => Promise<void>;
+      configureTimer: (config: { mode: 'focus' | 'countdown' | 'stopwatch'; durationSeconds: number }) => Promise<void>;
       startTimer: () => Promise<void>;
       pauseTimer: () => Promise<void>;
+      stopTimer: () => Promise<void>;
       resetTimer: () => Promise<void>;
       expandWidget: (value: boolean) => Promise<WidgetData['placement']>;
       setPanelPinned: (pinned: boolean) => Promise<boolean>;
+      undoDelete: () => Promise<string | null>;
+      restoreItem: (id: string) => Promise<void>;
+      resizePanel: (width: number, height: number, finish: boolean) => void;
       applyWidgetExpansion: () => void;
       applyWidgetCollapse: () => void;
       openDashboard: () => void;
+      showWidgetContextMenu: () => void;
       beginWidgetDrag: (point: { x: number; y: number }) => void;
       moveWidgetDrag: (point: { x: number; y: number }) => void;
       endWidgetDrag: () => void;
       setWidgetTransientInteraction: (active: boolean) => void;
       onWidgetData: (callback: (data: WidgetData) => void) => () => void;
       onTimerData: (callback: (timer: OrbitTimer) => void) => () => void;
+      onShowSettings: (listener: () => void) => () => void;
       onDataChanged: (callback: () => void) => () => void;
     };
   }

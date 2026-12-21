@@ -23,6 +23,7 @@ app.whenReady().then(async()=>{
  };
  for(let i=0;i<100;i++){await wait(120);if(!web.isLoading()&&await run("!!document.querySelector('.orb')"))break;}
  await run('window.orbit.updateSettings({desktopOnly:false,alwaysOnTop:true,customOrbSize:132})');
+ await wait(400);
  await click('.orb');await wait(300);
  const button='[aria-label="Focus & study timer"]';
  await click(button);

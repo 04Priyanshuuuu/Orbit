@@ -68,7 +68,16 @@ app.whenReady().then(async () => {
   await wait(550);
   const point = (selector,index) => run(`const e=document.querySelectorAll('${selector}')[${index}];if(!e)throw Error('Missing ${selector}');const r=e.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}`);
   const mouse = (type,pt) => web.sendInputEvent({type,...pt,globalX:pt.x+win.getBounds().x,globalY:pt.y+win.getBounds().y,button:'left',clickCount:1,modifiers:type==='mouseUp'?[]:['leftButtonDown']});
+  // Observe the whole gesture. Under load a 190 ms animation can finish
+  // before the main process gets its final pointer-move response.
+  await run(`const animate=Element.prototype.animate;
+    Element.prototype.animate=function(...args){
+      const animation=animate.apply(this,args);
+      if(animation.id==='orbit-reorder') window.sawReorder=true;
+      return animation;
+    }`);
   async function gesture(selector,drag=false,reverse=false){
+    if(drag) await run('window.sawReorder=false');
     const p=await point(selector,reverse?1:0), q=drag ? await point(selector,reverse?0:1):p;
     mouse('mouseDown',p);await wait(55);
     if(drag){
@@ -76,7 +85,11 @@ app.whenReady().then(async () => {
         mouse('mouseMove',{x:Math.round(p.x+(q.x-p.x)*i/6),y:Math.round(p.y+(q.y-p.y)*i/6)});
         await wait(16);
       }
-      const state = await run("return [!!document.querySelector('.reorder-drag-ghost'),document.getAnimations().some(a=>a.id==='orbit-reorder')]");
+      for(let i=0;i<12 && !await run('return window.sawReorder');i++){
+        mouse('mouseMove',q);
+        await wait(50);
+      }
+      const state = await run("return [!!document.querySelector('.reorder-drag-ghost'),window.sawReorder]");
       mouse('mouseUp',q);
       assert.deepEqual(state,[true,true],selector+' animation');
     }else mouse('mouseUp',q);
@@ -131,9 +144,11 @@ app.whenReady().then(async () => {
   assert.ok(await run("return document.querySelector('.list-tab-item.selected').textContent.includes('Second')"));
   console.log('PASS desktop mode list click');
   const typeInto = async (selector,text) => {
+    await gesture(selector);
     await run("const el=document.querySelector('"+selector+"');el.focus();el.select();");
     await web.insertText(text);
     await wait(100);
+    assert.equal(await run("return document.querySelector('"+selector+"').value"),text);
   };
   await typeInto('.widget-add input','From form');
   await gesture('.widget-add button[type=submit]');

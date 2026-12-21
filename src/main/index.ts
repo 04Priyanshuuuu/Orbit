@@ -2,7 +2,7 @@ import { taskStripSize } from '../renderer/src/widgetDimensions';
 import { rollDay, snapshot } from '../renderer/src/streaks';
 import { randomUUID } from 'node:crypto';
 import { nativeWidget } from './nativeWidget';
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, Notification, screen } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, Notification, screen, shell } from 'electron';
 import { spawn, ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import fs from 'node:fs';
@@ -45,7 +45,7 @@ function displaySettings(raw: SettingsPatch) {
   const valid = (value: number | undefined, min: number, max: number, fallback: number) =>
     typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
   return {
-    theme: raw.theme === 'colorful' || raw.theme === 'blend' ? raw.theme : displayDefaults.theme,
+    theme: raw.theme === 'colorful' || raw.theme === 'blend' || raw.theme === 'minimalist' ? raw.theme : displayDefaults.theme,
     taskSeconds: valid(raw.taskSeconds, 1, 3600, displayDefaults.taskSeconds),
     orbSeconds: valid(raw.orbSeconds, 1, 3600, displayDefaults.orbSeconds),
     stripFontSize: valid(raw.stripFontSize, 11, 20, displayDefaults.stripFontSize),
@@ -583,6 +583,11 @@ function stopDesktopPinWorker() {
   desktopPinWorker = null;
 }
 
+function needsDesktopParent() {
+  const {desktopOnly, theme} = storedData.settings;
+  return desktopOnly && !shortcutRevealActive && theme !== 'minimalist' && theme !== 'blend';
+}
+
 function syncDesktopWidgetVisibilityGuard() {
   if (desktopWidgetVisibilityGuard) {
     clearInterval(desktopWidgetVisibilityGuard);
@@ -594,6 +599,9 @@ function syncDesktopWidgetVisibilityGuard() {
     if (widget.isMinimized()) widget.restore();
     if (!widget.isVisible()) widget.showInactive();
     if (isAttachedToDesktop && !shortcutRevealActive && !dragStart) nativeWidget?.keepAboveIcons(widget);
+    if (!isAttachedToDesktop && !shortcutRevealActive && !dragStart && !needsDesktopParent()) {
+      nativeWidget?.placeAboveDesktop(widget);
+    }
   };
   keepVisible();
   desktopWidgetVisibilityGuard = setInterval(keepVisible, 700);
@@ -733,7 +741,7 @@ exit 1
       lastClip = '';
       clipWidget();
     }
-    const requested = storedData.settings.desktopOnly && !shortcutRevealActive;
+    const requested = needsDesktopParent();
     if (requested !== enableDesktopPin) {
       applyWidgetSettings();
       return;
@@ -742,7 +750,10 @@ exit 1
       console.warn('Desktop parenting failed', code);
       if (requested) moveWidgetBehindApps();
     }
+    // Repaint the transparent surface after Windows changes the native parent.
+    widget.setBackgroundColor('#00000000');
     if (!userHiddenViaShortcut) widget.showInactive();
+    widget.webContents.invalidate();
     if (!requested && (shortcutRevealActive || storedData.settings.alwaysOnTop)) {
       widget.setAlwaysOnTop(true, 'screen-saver');
     }
@@ -756,7 +767,7 @@ function applyWidgetSettings() {
   if (!isAttachedToDesktop) {
     widget.setAlwaysOnTop(!desktop && (shortcutRevealActive || storedData.settings.alwaysOnTop), 'screen-saver');
   }
-  attachWidgetToWindowsDesktop(desktop);
+  attachWidgetToWindowsDesktop(needsDesktopParent());
   syncDesktopWidgetVisibilityGuard();
   const size = widgetSize();
   const [x, y] = widget.getPosition();
@@ -1163,6 +1174,7 @@ function validateRecurrence(raw: TaskRecurrence): TaskRecurrence {
 }
 
 function registerIpc() {
+  ipcMain.handle('orbit:open-author', () => shell.openExternal('https://github.com/04Priyanshuuuu'));
   ipcMain.handle('orbit:get-data', () => {
     return { ...storedData, timer: currentTimer() };
   });
@@ -1448,7 +1460,7 @@ function registerIpc() {
       app.setLoginItemSettings({ openAtLogin: next.startWithWindows, path: process.execPath });
     }
     persistData();
-    if (Object.keys(patch).some(key => !(key in display))) applyWidgetSettings();
+    if (patch.theme !== undefined || Object.keys(patch).some(key => !(key in display))) applyWidgetSettings();
     broadcastDataChanged();
     return storedData.settings;
   });

@@ -198,7 +198,9 @@ export function Dashboard() {
     <aside className="sidebar">
       <div className="brand"><div className="brand-icon">O</div><div><b>ORBIT</b><small>OFFLINE PRODUCTIVITY</small></div></div>
       <nav>{navigation.map(item => <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}><item.icon size={17} />{item.label}</button>)}</nav>
-      <div className="sidebar-foot">LOCAL MODE<br /><span>Your data stays on this device.</span></div>
+      <div className="sidebar-foot">LOCAL MODE<span>Your data stays on this device.</span>
+        <button className="author-link" title="Open Zero on GitHub" onClick={() => void window.orbit.openAuthor()}>Made by Zero ↗</button>
+      </div>
     </aside>
     <main className="main">
       <header className="page-header">

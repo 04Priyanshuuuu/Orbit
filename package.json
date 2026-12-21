@@ -1,6 +1,7 @@
 {
   "name": "orbit-desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "author": "Zero",
   "private": true,
   "description": "Offline-first floating productivity widget",
   "main": "./out/main/index.js",
@@ -11,6 +12,7 @@
     "dist:win": "npm run build && electron-builder --win portable"
   },
   "dependencies": {
+    "@fontsource/amatic-sc": "^5.3.1",
     "koffi": "^3.5.1",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
@@ -33,7 +35,11 @@
     "directories": {
       "buildResources": "build"
     },
+    "extraResources": [
+      { "from": "node_modules/@fontsource/amatic-sc/LICENSE", "to": "Amatic-SC-LICENSE.txt" }
+    ],
     "files": [
+      "build/icon.png",
       "out/**/*",
       "package.json"
     ],

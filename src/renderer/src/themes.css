@@ -18,7 +18,7 @@
 [data-choice=colorful] i:first-child { color:#66f9d9; }
 [data-choice=colorful] i:nth-child(2) { color:#ff99ca; }
 [data-choice=colorful] i:last-child { color:#ffcc7d; }
-[data-choice=blend] .theme-preview,[data-choice=blend] .preview-orb,[data-choice=blend] i { background:black; border-color:transparent; }
+[data-choice=blend] .theme-preview,[data-choice=blend] .preview-orb,[data-choice=blend] i { background:transparent; border-color:transparent; }
 
 /* Colorful */
 .dashboard[data-theme=colorful] { background:radial-gradient(ellipse at 85% 0%,#30204c,transparent 60%),#0b0e1d; }
@@ -44,23 +44,32 @@
 [data-theme=colorful] .widget-add button[type=submit],[data-theme=colorful] .primary { background:#a8f5de; color:#101228; }
 [data-theme=colorful] :is(.progress-track,.timer-progress) i { background:linear-gradient(90deg,#a693ff,#f399d4,#6cf4dc); }
 
-/* Match black wallpaper while keeping the entire drag surface clickable. */
+/* Only the dashboard needs an opaque canvas. */
 .dashboard[data-theme=blend], [data-theme=blend] .sidebar { background:#000; border-color:transparent; }
 [data-theme=blend] :is(.surface,.widget-panel,.widget-panel.pinned,.orb,.orb:hover,.widget-task,.task-row,.widget-add input,.widget-add button,.widget-head > button,.list-tab,.list-tab-item,.list-tabs button,.sidebar nav button.active,.streak-calendar,.widget-task-editor,.task-form) {
   background:transparent; border-color:transparent; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none;
 }
 [data-theme=blend] :is(.orb,.widget-panel)::before,[data-theme=blend] :is(.orb,.widget-panel)::after { display:none; }
 [data-theme=blend] .orb-progress,[data-theme=blend] .orb-track-burnt,[data-theme=blend] .orb-ring-svg { visibility:hidden; }
-.widget-root[data-theme=blend] :is(.widget-panel,.widget-panel.pinned,.orb,.orb:hover) { background:#000; }
-[data-theme=blend] .widget-panel { color:#f6f6f6; }
-[data-theme=blend] .widget-add > button,[data-theme=blend] .widget-head > button { color:#b5bac2; }
-[data-theme=blend] .widget-head > button.active,[data-theme=blend] .widget-head > button:hover,[data-theme=blend] .widget-add > button:hover { color:white; }
+.widget-root[data-theme=blend] :is(.widget-panel,.orb),
+.widget-root[data-theme=blend] :is(.widget-panel,.orb) * {
+  background:transparent;
+  border-color:transparent;
+  box-shadow:none;
+  text-shadow:none;
+  color:white;
+  backdrop-filter:none;
+}
+.widget-root[data-theme=blend] input::placeholder { color:white; opacity:1; }
+.widget-root[data-theme=blend] .orb-days svg { fill:none; stroke:white; }
+.widget-root[data-theme=blend] .day-grid .met { border-color:white; }
+.widget-root[data-theme=blend] .timer-progress i { background:white; }
+.widget-root[data-theme=blend] .widget-head button.active { outline:1px solid white; }
 [data-theme=blend] :is(.list-tab.selected,.list-tab-item.selected .list-tab-name,.list-tabs button.selected) { color:white; font-weight:750; }
 [data-theme=blend] .widget-task .check { background:none; border-color:transparent; color:white; }
-[data-theme=blend] .widget-task:not(.done) .check::before { content:''; width:4px; height:4px; border-radius:50%; background:#8c929d; }
+[data-theme=blend] .widget-task:not(.done) .check::before { content:''; width:4px; height:4px; border-radius:50%; background:white; }
 [data-theme=blend] .widget-task:not(.done) .check:hover::before { background:white; transform:scale(1.6); }
 [data-theme=blend] .widget-task-title { font-weight:500; }
-[data-theme=blend] .widget-add > input:focus { outline:1px solid #ffffff40; }
 [data-theme=blend] .panel-resize { opacity:0; }
 [data-theme=blend] .panel-resize:is(:hover,:focus-visible) { opacity:1; }
 [data-theme=blend] .setting-row,[data-theme=blend] .streak-line { border-color:transparent; }

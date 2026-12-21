@@ -68,5 +68,20 @@ app.whenReady().then(async()=>{
   current=next;
  }
  console.log('PASS desktop side resize and native clip');
+ const nextWindow=user.func('uintptr_t GetWindow(uintptr_t,unsigned int)');
+ const find=user.func('uintptr_t __stdcall FindWindowExW(uintptr_t,uintptr_t,const char16_t *,const char16_t *)');
+ for(const theme of ['minimalist','blend']){
+   await run("window.orbit.updateSettings({theme:'"+theme+"'})");
+   for(let i=0;i<80&&parent(hwnd);i++) await wait(125);
+   await wait(1000);
+   assert.ok(!parent(hwnd) && win.isVisible() && !win.isAlwaysOnTop());
+   const host=nextWindow(hwnd,2);
+   assert.ok(host && find(host,0,'SHELLDLL_DefView',null),'above desktop icons');
+   const image=await web.capturePage();
+   const pixels=image.toBitmap();
+   const count=pixels.reduce((n,v,i)=>n+Number(i%4===3 && v>0),0);
+   assert.ok(count>100 && count*4/pixels.length<0.1);
+   console.log('PASS transparent desktop',theme);
+ }
  app.quit();
 }).catch(e=>{console.error(e);app.exit(1)});

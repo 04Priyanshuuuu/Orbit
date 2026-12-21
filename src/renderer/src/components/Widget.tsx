@@ -947,7 +947,7 @@ export function Widget() {
         />
       </svg>}
       {isTimerShowingInOrb ? <span className={orbHasHours ? 'orb-timer-text compact' : 'orb-timer-text'}>{orbLabel}</span>
-        : streakSlide ? <span key="streak" className="orb-slide orb-days" title={'Daily · Best ' + streak.max}>
+        : streakSlide ? <span key="streak" className="orb-slide orb-days" aria-label={'Daily streak ' + streak.current + ', best ' + streak.max}>
           <Flame size="1em" aria-hidden="true" />{streak.current}
         </span> : <span key="percent" className="orb-slide">{orbLabel}</span>}
       {isTimerShowingInOrb && (

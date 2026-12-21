@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const orbitApi = {
+  openAuthor: () => ipcRenderer.invoke('orbit:open-author'),
   undoDelete: () => ipcRenderer.invoke('orbit:undo-delete'),
   restoreItem: (id: string) => ipcRenderer.invoke('orbit:restore-item', id),
   resizePanel: (width: number, height: number, finish: boolean) => ipcRenderer.send('orbit:resize-panel', width, height, finish),

@@ -37,7 +37,7 @@ declare global {
   type OrbitSettings = {
     panelWidth?: number;
     panelHeight?: number;
-    theme: 'glass' | 'colorful' | 'blend';
+    theme: 'glass' | 'colorful' | 'blend' | 'minimalist';
     taskStrip?: boolean;
     taskSeconds: number;
     orbSeconds: number;
@@ -140,6 +140,7 @@ declare global {
       applyWidgetExpansion: () => void;
       applyWidgetCollapse: () => void;
       openDashboard: () => void;
+      openAuthor: () => Promise<void>;
       showWidgetContextMenu: () => void;
       beginWidgetDrag: (point: { x: number; y: number }) => void;
       moveWidgetDrag: (point: { x: number; y: number }) => void;

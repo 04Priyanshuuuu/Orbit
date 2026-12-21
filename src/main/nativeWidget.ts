@@ -8,6 +8,7 @@ function loadWindows() {
   const toClient = user.func('int ScreenToClient(uintptr_t, void *)');
   const position = user.func('int SetWindowPos(uintptr_t, uintptr_t, int, int, int, int, unsigned int)');
   const previous = user.func('uintptr_t GetWindow(uintptr_t, unsigned int)');
+  const find = user.func('uintptr_t __stdcall FindWindowExW(uintptr_t, uintptr_t, const char16_t *, const char16_t *)');
   const keyState = user.func('short GetAsyncKeyState(int)');
   const setRegion = user.func('int SetWindowRgn(uintptr_t, uintptr_t, int)');
   const ellipse = gdi.func('uintptr_t CreateEllipticRgn(int, int, int, int)');
@@ -19,6 +20,21 @@ function loadWindows() {
     return buf.length === 8 ? buf.readBigUInt64LE() : buf.readUInt32LE();
   };
   return {
+    // Stay immediately above Explorer's icon host without becoming a child.
+    // A top-level window keeps Chromium's per-pixel alpha composition.
+    placeAboveDesktop(win: BrowserWindow) {
+      const hwnd = handle(win);
+      for (const name of ['Progman', 'WorkerW']) {
+        let host: number | bigint = 0;
+        while ((host = find(0, host, name, null))) {
+          if (!find(host, 0, 'SHELLDLL_DefView', null)) continue;
+          const above = previous(host, 3); // GW_HWNDPREV
+          if (BigInt(above) === BigInt(hwnd)) return;
+          position(hwnd, above, 0, 0, 0, 0, 0x13);
+          return;
+        }
+      }
+    },
     keepAboveIcons(win: BrowserWindow) {
       const hwnd = handle(win);
       // GW_HWNDPREV only checks siblings within the desktop host.

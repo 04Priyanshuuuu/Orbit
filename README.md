@@ -20,6 +20,8 @@ Orbit shows your Daily progress in a small circle on the desktop. Open it to che
 2. Look for the orb on your desktop. Press **Win + D** if another window covers it. Click the orb to open your list.
 3. Right-click the orb to choose **Keep as Widget**, **Always on Top** or **Settings**. Drag the orb to move it and resize the task panel from its edges.
 
+To launch the widget after sign-in, keep the EXE in a permanent folder and enable **Settings → Start widget automatically with Windows**. Turn it off to remove Orbit's startup entry. If you move the EXE, launch it once from its new location. Upgrading from 0.3.0? Exit the old version and open the new one once to repair the startup path. Remove any shortcut you manually added to `shell:startup` to avoid a second launch.
+
 The portable build stores your tasks and preferences in your Windows user profile under `%APPDATA%\Orbit`. Moving the executable alone does not move your data.
 
 ## Choose your theme

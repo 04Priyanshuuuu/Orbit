@@ -9,6 +9,17 @@ import fs from 'node:fs';
 
 app.setName('Orbit');
 
+function syncWindowsStartup(enabled: boolean) {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  // Portable builds run a temporary copy. Only the outer launcher survives exit.
+  // Reuse the v0.3.0 value name so an upgrade replaces the stale Temp entry.
+  app.setLoginItemSettings({
+    name: 'electron.app.Orbit',
+    path: '"' + (process.env.PORTABLE_EXECUTABLE_FILE || process.execPath) + '"',
+    openAtLogin: enabled
+  });
+}
+
 type TaskDraft = {
   title: string;
   time?: string;
@@ -1456,9 +1467,7 @@ function registerIpc() {
         running: false
       };
     }
-    if (patch.startWithWindows !== undefined && app.isPackaged && process.platform === 'win32') {
-      app.setLoginItemSettings({ openAtLogin: next.startWithWindows, path: process.execPath });
-    }
+    if (patch.startWithWindows !== undefined) syncWindowsStartup(next.startWithWindows);
     persistData();
     if (patch.theme !== undefined || Object.keys(patch).some(key => !(key in display))) applyWidgetSettings();
     broadcastDataChanged();
@@ -1492,7 +1501,7 @@ function registerIpc() {
       startedAt: null,
       running: false
     };
-    if (app.isPackaged && process.platform === 'win32') app.setLoginItemSettings({ openAtLogin: false, path: process.execPath });
+    syncWindowsStartup(false);
     expanded = false;
     panelPinned = false;
     orbHiddenWhilePinned = false;
@@ -1718,9 +1727,7 @@ app.whenReady().then(() => {
     app.once('will-quit', () => clearInterval(rollover));
     registerIpc();
     createWidget();
-    if (storedData.settings.startWithWindows && app.isPackaged && process.platform === 'win32') {
-      app.setLoginItemSettings({ openAtLogin: true, path: process.execPath });
-    }
+    syncWindowsStartup(storedData.settings.startWithWindows);
     if (storedData.timer.running) {
       if (storedData.timer.mode !== 'stopwatch' && storedData.timer.endAt) {
         if (currentTimer().remainingSeconds === 0) {

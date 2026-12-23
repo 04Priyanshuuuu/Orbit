@@ -2,57 +2,63 @@
 
 # Orbit
 
-**A Windows desktop widget for the next thing on your list.**
+**Your tasks, timers and daily progress on the Windows desktop.**
 
-[**Download Orbit.exe for Windows x64**](https://github.com/04Priyanshuuuu/Orbit/releases/latest/download/Orbit.exe) · [Release notes](https://github.com/04Priyanshuuuu/Orbit/releases/latest) · [Keyboard shortcuts](#keyboard-shortcuts)
+[**Get Orbit on the Microsoft Store**](https://apps.microsoft.com/detail/9NK6NS91PXPF) · [What's new in 1.0.1](CHANGELOG.md) · [User guide](docs/guide.md) · [Privacy](PRIVACY.md)
 
-Portable · Offline · Four built-in themes
+Free · Windows 10/11 x64 · Works offline · No Orbit account required
 
-<img src="docs/theme-previews/minimalist.png" alt="Orbit in Minimalist mode with a dashed progress ring, handwritten Daily list and five tasks" width="685">
+<img src="docs/theme-previews/minimalist.png" width="685" alt="Orbit in Minimalist mode with a dashed progress ring and a handwritten Daily checklist">
 
 </div>
 
-Orbit shows your Daily progress in a small circle on the desktop. Open it to check off tasks, start a focus session or look back at your streak. Prefer seeing what to do next? Press **Ctrl + Shift + C** to rotate through unfinished tasks one at a time.
+Orbit turns your **Daily** list into a small progress ring. Click it to check off a task or start a focus timer. If you'd rather see the next task by name, press **Ctrl + Shift + C** to switch to a slim strip that cycles through unfinished tasks.
 
-## Get started
+## Start here
 
-1. [Download Orbit.exe](https://github.com/04Priyanshuuuu/Orbit/releases/latest/download/Orbit.exe) and run it on 64-bit Windows. No installer, Node.js, account or separate font download is needed.
-2. Look for the orb on your desktop. Press **Win + D** if another window covers it. Click the orb to open your list.
-3. Right-click the orb to choose **Keep as Widget**, **Always on Top** or **Settings**. Drag the orb to move it and resize the task panel from its edges.
+1. [Install Orbit from the Microsoft Store](https://apps.microsoft.com/detail/9NK6NS91PXPF) and launch it. Press **Win + D** to see the desktop if the widget is behind another window.
+2. Click the orb, type a task and press **Enter**. Drag the orb to move it or use the panel's resize handle to make more room.
+3. Right-click the orb for **Keep as widget**, **Always on top**, **Settings**, **Hide** or **Exit**. In the Store edition, go to **Settings → Open Startup Apps** to choose whether Orbit starts at sign-in.
 
-To launch the widget after sign-in, keep the EXE in a permanent folder and enable **Settings → Start widget automatically with Windows**. Turn it off to remove Orbit's startup entry. If you move the EXE, launch it once from its new location. Upgrading from 0.3.0? Exit the old version and open the new one once to repair the startup path. Remove any shortcut you manually added to `shell:startup` to avoid a second launch.
+**Already using an older version?** Check for updates in Microsoft Store. The [portable GitHub releases](https://github.com/04Priyanshuuuu/Orbit/releases) have their own version history. Use the Store link above for the published **1.0.1.0** update.
 
-The portable build stores your tasks and preferences in your Windows user profile under `%APPDATA%\Orbit`. Moving the executable alone does not move your data.
+## Try a scheduled task
 
-## Choose your theme
+Add **Review notes**, open the clock beside the task field and choose **8 am – 9 am**. Select **Weekdays**, enable the alarm, confirm and add the task. On the next scheduled weekday at 8 am, Orbit brings the task to the front. Click the orb or strip to silence it.
 
-Open **Settings → Themes**. The **Minimalist** preview above uses the bundled Amatic SC font, a dashed ring and a transparent panel. The transparent themes show your own wallpaper through the gaps.
+For a short project, choose a date range instead. A task scheduled for December 24–26 appears on all three dates in the calendar. Hover over a date to see its tasks and which ones you finished.
+
+**Keep Orbit running for alarms.** Hide leaves reminders active. Exit closes the app. [Scheduling and alarm details](docs/guide.md#schedule-a-task)
+
+## Make it yours
+
+Open **Settings → Themes**. The Minimalist theme above includes Amatic SC. The transparent themes let your wallpaper show through.
 
 | Classic Glass | Colorful | Desktop Blend |
 | :---: | :---: | :---: |
-| ![Classic Glass with translucent task cards](docs/theme-previews/glass.png) | ![Colorful with distinct colors for lists and tasks](docs/theme-previews/colorful.png) | ![Desktop Blend with white text and transparent rows](docs/theme-previews/blend.png) |
-| Soft glass panels | A color for each list and task | White text and icons |
+| ![Translucent task cards](docs/theme-previews/glass.png) | ![Distinct colors for tasks and lists](docs/theme-previews/colorful.png) | ![White text and icons over the desktop](docs/theme-previews/blend.png) |
+| Soft glass panels | A color for each task and list | White text and icons |
 
-## A day with Orbit
-
-- **Plan** — Add tasks to Daily or separate lists, set times and recurring schedules, and drag tasks and lists into order. Undo a deletion with **Ctrl + Z**.
-- **Focus** — Switch the panel to a focus timer, countdown or stopwatch. Adjust the orb and task strip rotation intervals independently.
-- **Review** — Open the calendar to see completed days. The main window shows daily, weekly and monthly progress, individual task streaks and your best Daily streak.
+- **Lists** — Drag to reorder tasks and lists, double-click to edit, and undo accidental deletions.
+- **Focus** — Switch between a focus session, countdown and stopwatch inside the task panel.
+- **Alarms** — Preview three sounds, import your own audio and adjust volume and ring duration.
+- **Analytics** — Review daily, weekly and monthly progress, individual task streaks and your best Daily streak.
 
 ## Keyboard shortcuts
 
-| Keys | Action |
+| Shortcut | Action |
 | --- | --- |
-| Ctrl + Alt + Space | Hide or show the widget |
+| Ctrl + Alt + Space | Hide or show Orbit. When pinned, toggle just the orb. |
+| Ctrl + Shift + C | Switch between orb and Daily task strip |
 | Ctrl + Shift + Space | Switch between desktop and always-on-top modes |
-| Ctrl + Shift + C | Switch between orb and task strip |
-| Ctrl + Shift + Z | Increase orb size |
-| Ctrl + Shift + X | Decrease orb size |
-| Ctrl + Z | Undo a deletion inside Orbit |
+| Ctrl + Shift + Z / X | Increase / decrease orb size by 4 px |
+| Ctrl + Z | Undo a task or list deletion outside a text field |
+
+See **Shortcuts** in the dashboard for editing and navigation keys.
 
 ## Build from source
 
-Use Windows x64 with Node.js 22 and npm.
+On Windows x64 with Node.js 22 and npm, run the following in a terminal.
 
 ```sh
 git clone https://github.com/04Priyanshuuuu/Orbit.git
@@ -61,10 +67,8 @@ npm ci
 npm run dev
 ```
 
-Run `npm run build` to type-check and bundle the app. Run `npm run dist:win` to create the portable executable at `dist/Orbit.exe`.
+Orbit uses Electron, React, TypeScript and electron-vite. Koffi connects the widget to Windows APIs. The bundled [Amatic SC](https://github.com/google/fonts/tree/main/ofl/amaticsc) font uses the SIL Open Font License.
 
-Orbit uses Electron, React, TypeScript and electron-vite. Koffi connects the desktop widget to Windows APIs. [Amatic SC](https://github.com/google/fonts/tree/main/ofl/amaticsc) is distributed under the SIL Open Font License.
-
----
+[Development and testing](docs/development.md) · [Report a bug](https://github.com/04Priyanshuuuu/Orbit/issues) · [Privacy policy](PRIVACY.md)
 
 Made by [Zero](https://github.com/04Priyanshuuuu)

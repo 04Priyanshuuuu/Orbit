@@ -21,9 +21,9 @@ app.whenReady().then(async()=>{
  const hwnd=win.getNativeWindowHandle().readBigUInt64LE();
  const run=async code=>{try{return await web.executeJavaScript(code)}catch(e){console.log(code,await web.executeJavaScript("document.body.innerText.slice(0,200)"));throw e}};
 
- for(let i=0;i<120&&!parent(hwnd);i++) await wait(125);
- assert.ok(parent(hwnd),'desktop attachment');
- await wait(850);
+ if(web.isLoading()) await new Promise(resolve=>web.once('did-finish-load',resolve));
+ await wait(5800);
+ assert.ok(!parent(hwnd),'widget must receive keyboard input independently of Explorer');
  await run('window.orbit.updateSettings({customOrbSize:132})');
  await run("document.querySelector('.orb').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
  await wait(500);

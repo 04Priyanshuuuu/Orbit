@@ -100,7 +100,7 @@ export function calculateProductivityAnalytics(
 
   const activeStreaks = data.tasks
     .filter(task => task.listId === 'daily' && (task.recurrence?.type !== 'once' ||
-      task.recurrence.date >= dateKey(addDays(today, -9))))
+      (task.recurrence.endDate || task.recurrence.date) >= dateKey(addDays(today, -9))))
     .map(task => {
       const { current, max } = taskStreak(task, data, today);
       return {

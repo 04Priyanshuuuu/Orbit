@@ -3,10 +3,14 @@
 declare global {
   type OrbitList = { id: string; name: string; colorIndex?: number };
   type TaskRecurrence =
-    | { type: 'once'; date: string }
+    | { type: 'once'; date: string; endDate?:string }
     | { type: 'daily' }
     | { type: 'weekly'; days: number[] };
-  type OrbitTask = {
+  type AlarmSound = 'Chime' | 'Pulse' | 'Ripple' | 'Custom';
+  type AlarmNotice = {key:string; title:string};
+  type TaskOptions = {alarm?:boolean; showDate?:boolean};
+  type OrbitTask = TaskOptions & {
+    lastAlarm?:string;
     colorIndex?: number;
     id: string;
     listId: string;
@@ -19,7 +23,7 @@ declare global {
     createdAt: string;
     recurrence?: TaskRecurrence;
   };
-  type OrbitTaskDraft = {
+  type OrbitTaskDraft = TaskOptions & {
     title: string;
     time?: string;
     startTime?: string;
@@ -28,13 +32,16 @@ declare global {
     listId?: string;
     recurrence?: TaskRecurrence;
   };
-  type OrbitTaskPatch = {
+  type OrbitTaskPatch = TaskOptions & {
     title: string;
     startTime?: string;
     endTime?: string;
     recurrence: TaskRecurrence;
   };
   type OrbitSettings = {
+    alarmSound?:AlarmSound;
+    alarmVolume?:number; alarmDuration?:number;
+    customSoundName?:string;
     panelWidth?: number;
     panelHeight?: number;
     theme: 'glass' | 'colorful' | 'blend' | 'minimalist';
@@ -94,6 +101,7 @@ declare global {
     timer: OrbitTimer;
   };
   type WidgetData = OrbitData & {
+    alarmNotice?:AlarmNotice;
     percent: number;
     expanded: boolean;
     pinned?: boolean;
@@ -113,6 +121,12 @@ declare global {
 
   interface Window {
     orbit: {
+      dismissAlarm:(key:string)=>void;
+      loadSound:()=>Promise<Uint8Array>;
+      saveSound:(bytes:Uint8Array,name:string)=>Promise<void>;
+      focusEditor: () => void;
+      storeBuild: boolean;
+      openStartupSettings: () => Promise<void>;
       getData: () => Promise<OrbitData>;
       addTask: (draft: OrbitTaskDraft) => Promise<OrbitTask>;
       updateTask: (id: string, patch: OrbitTaskPatch) => Promise<OrbitTask>;

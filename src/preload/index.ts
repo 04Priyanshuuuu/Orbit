@@ -1,26 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const orbitApi = {
+  focusEditor: () => ipcRenderer.send('orbit:focus-editor'),
+  storeBuild: ipcRenderer.sendSync('orbit:store-build'),
+  openStartupSettings: () => ipcRenderer.invoke('orbit:startup-settings'),
   openAuthor: () => ipcRenderer.invoke('orbit:open-author'),
   undoDelete: () => ipcRenderer.invoke('orbit:undo-delete'),
   restoreItem: (id: string) => ipcRenderer.invoke('orbit:restore-item', id),
   resizePanel: (width: number, height: number, finish: boolean) => ipcRenderer.send('orbit:resize-panel', width, height, finish),
   getData: () => ipcRenderer.invoke('orbit:get-data'),
-  addTask: (draft: {
-    title: string;
-    time?: string;
-    startTime?: string;
-    endTime?: string;
-    daily: boolean;
-    listId?: string;
-    recurrence?: TaskRecurrence;
-  }) => ipcRenderer.invoke('orbit:add-task', draft),
-  updateTask: (id: string, patch: {
-    title: string;
-    startTime?: string;
-    endTime?: string;
-    recurrence: TaskRecurrence;
-  }) => ipcRenderer.invoke('orbit:update-task', id, patch),
+  addTask: (draft:OrbitTaskDraft) => ipcRenderer.invoke('orbit:add-task', draft),
+  updateTask: (id:string, patch:OrbitTaskPatch) => ipcRenderer.invoke('orbit:update-task', id, patch),
+  dismissAlarm: (key:string) => ipcRenderer.send('orbit:dismiss-alarm',key),
+  loadSound: () => ipcRenderer.invoke('orbit:load-sound'),
+  saveSound: (bytes:Uint8Array,name:string) => ipcRenderer.invoke('orbit:save-sound',bytes,name),
   toggleTask: (id: string) => ipcRenderer.invoke('orbit:toggle-task', id),
   removeTask: (id: string) => ipcRenderer.invoke('orbit:remove-task', id),
   reorderTasks: (orderedIds: string[]) => ipcRenderer.invoke('orbit:reorder-tasks', orderedIds),

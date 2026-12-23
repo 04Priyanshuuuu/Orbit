@@ -1,0 +1,3 @@
+<desktop:Extension Category="windows.startupTask" Executable="app\Orbit.exe" EntryPoint="Windows.FullTrustApplication">
+  <desktop:StartupTask TaskId="OrbitStartup" Enabled="false" DisplayName="Orbit – Desktop Productivity Widget" />
+</desktop:Extension>

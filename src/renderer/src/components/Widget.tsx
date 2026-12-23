@@ -8,24 +8,12 @@ import { calculateListDayProgress } from '../analytics';
 import { overallStreak } from '../streaks';
 import { TimerPanel } from './TimerPanel';
 import { StreakCalendar } from './StreakCalendar';
-import { formatTaskTime, formatTimeRange, formatRecurrence, isTaskScheduledForDate, isValidTimeRange } from '../taskInput';
-import { TimePicker } from './TimePicker';
+import { isTaskScheduledForDate } from '../taskInput';
+import { ScheduleFields, emptySchedule, fromTask, taskLabel, toFields } from './Schedule';
+import { AlarmFace } from './Alarm';
 
 const dateKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-
-type RecurrencePreset = 'once' | 'daily' | 'weekdays' | 'weekends' | 'custom';
-
-function getRecurrencePreset(recurrence: TaskRecurrence, customMode: boolean): RecurrencePreset {
-  if (customMode && recurrence.type === 'weekly') return 'custom';
-  if (recurrence.type === 'once') return 'once';
-  if (recurrence.type === 'daily') return 'daily';
-  const isWeekdays = recurrence.days.length === 5 && [1, 2, 3, 4, 5].every(d => recurrence.days.includes(d));
-  if (isWeekdays) return 'weekdays';
-  const isWeekends = recurrence.days.length === 2 && [0, 6].every(d => recurrence.days.includes(d));
-  if (isWeekends) return 'weekends';
-  return 'custom';
-}
 
 function formatClockDisplay(totalSeconds: number, forceHours = false): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -83,23 +71,12 @@ export function Widget() {
   }, [expanded]);
   const [timerOpen, setTimerOpen] = useState(false);
   const [title, setTitle] = useState('');
-  const [selectedTime, setSelectedTime] = useState<{ startTime: string; endTime: string } | null>(null);
-  const [startTime, setStartTime] = useState('07:00');
-  const [endTime, setEndTime] = useState('08:00');
-  const [timePickerOpen, setTimePickerOpen] = useState(false);
-  const [recurrence, setRecurrence] = useState<TaskRecurrence>({ type: 'once', date: dateKey(new Date()) });
-  const [customMode, setCustomMode] = useState(false);
-  const [customDays, setCustomDays] = useState<number[]>([]);
-
+  const [schedule,setSchedule]=useState(emptySchedule);
+  const [pending,setPending]=useState(emptySchedule);
+  const [timePickerOpen,setTimePickerOpen]=useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
-  const [editHasTime, setEditHasTime] = useState(false);
-  const [editStartTime, setEditStartTime] = useState('07:00');
-  const [editEndTime, setEditEndTime] = useState('08:00');
-  const [editRecurrence, setEditRecurrence] = useState<TaskRecurrence>({ type: 'once', date: dateKey(new Date()) });
-  const [editCustomMode, setEditCustomMode] = useState(false);
-  const [editCustomDays, setEditCustomDays] = useState<number[]>([]);
-
+  const [editSchedule,setEditSchedule]=useState(emptySchedule);
   const [error, setError] = useState('');
   useUndoDelete(id => setSelectedListId(id === 'daily' ? null : id), setError);
   const taskInputRef = useRef<HTMLInputElement>(null);
@@ -187,6 +164,7 @@ export function Widget() {
       const percent = tasks.length ? Math.round(completed / tasks.length * 100) : 0;
       setData(current => ({
         ...value,
+        alarmNotice: current?.alarmNotice,
         percent,
         expanded: current?.expanded ?? expandedRef.current,
         pinned: current?.pinned ?? pinned,
@@ -390,6 +368,7 @@ export function Widget() {
     pointer.current = null;
     window.orbit.endWidgetDrag();
     if (!active.dragging && active.source === 'orb') {
+      if(data?.alarmNotice){window.orbit.dismissAlarm(data.alarmNotice.key);return;}
       void togglePanel();
     }
   };
@@ -583,34 +562,18 @@ export function Widget() {
       setError('A task title is required.');
       return;
     }
-    if (recurrence.type === 'weekly' && !recurrence.days.length) {
-      setError('Select at least one weekday for a custom recurrence.');
-      return;
-    }
     setError('');
     addingTask.current = true;
     try {
-      const normalizedRecurrence: TaskRecurrence =
-        recurrence.type === 'once'
-          ? { type: 'once', date: dateKey(new Date()) }
-          : recurrence;
       await window.orbit.addTask({
         title: cleanTitle,
-        startTime: selectedTime?.startTime,
-        endTime: selectedTime?.endTime,
-        daily: normalizedRecurrence.type === 'daily',
-        recurrence: normalizedRecurrence,
+        ...toFields(timePickerOpen?pending:schedule,dateKey(new Date())),
         listId: selectedListId ?? 'daily'
       });
       await syncFromStorage();
       setTitle('');
-      setSelectedTime(null);
-      setStartTime('07:00');
-      setEndTime('08:00');
+      setSchedule(emptySchedule());
       setTimePickerOpen(false);
-      setRecurrence({ type: 'once', date: dateKey(new Date()) });
-      setCustomMode(false);
-      setCustomDays([]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to add this task.');
     } finally {
@@ -624,32 +587,7 @@ export function Widget() {
     setTimerOpen(false);
     setEditingTaskId(task.id);
     setEditTitle(task.title);
-    if (task.startTime && task.endTime) {
-      setEditHasTime(true);
-      setEditStartTime(task.startTime);
-      setEditEndTime(task.endTime);
-    } else if (task.time) {
-      setEditHasTime(true);
-      setEditStartTime(task.time);
-      const [h, m] = task.time.split(':').map(Number);
-      const nextH = (h + 1) % 24;
-      setEditEndTime(`${String(nextH).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
-    } else {
-      setEditHasTime(false);
-      setEditStartTime('07:00');
-      setEditEndTime('08:00');
-    }
-    const baseRec: TaskRecurrence = task.recurrence
-      ?? (task.daily ? { type: 'daily' } : { type: 'once', date: task.date || dateKey(new Date()) });
-    setEditRecurrence(baseRec);
-    if (baseRec.type === 'weekly') {
-      setEditCustomDays(baseRec.days);
-      const preset = getRecurrencePreset(baseRec, false);
-      setEditCustomMode(preset === 'custom');
-    } else {
-      setEditCustomDays([]);
-      setEditCustomMode(false);
-    }
+    setEditSchedule(fromTask(task,dateKey(new Date())));
   }
 
   function cancelEditTask() {
@@ -665,26 +603,12 @@ export function Widget() {
       setError('A task title is required.');
       return;
     }
-    if (editHasTime && !isValidTimeRange(editStartTime, editEndTime)) {
-      setError('Choose valid times, with the end later than the start.');
-      return;
-    }
-    if (editRecurrence.type === 'weekly' && !editRecurrence.days.length) {
-      setError('Select at least one weekday for a custom recurrence.');
-      return;
-    }
     setError('');
     savingTaskEdit.current = true;
     try {
-      const normalizedRecurrence: TaskRecurrence =
-        editRecurrence.type === 'once'
-          ? { type: 'once', date: editRecurrence.date || dateKey(new Date()) }
-          : editRecurrence;
       await window.orbit.updateTask(editingTaskId, {
         title: cleanTitle,
-        startTime: editHasTime ? editStartTime : undefined,
-        endTime: editHasTime ? editEndTime : undefined,
-        recurrence: normalizedRecurrence
+        ...toFields(editSchedule,dateKey(new Date()))
       });
       await syncFromStorage();
       setEditingTaskId(null);
@@ -695,30 +619,28 @@ export function Widget() {
     }
   }
 
-  function confirmTimeSelection() {
-    if (!isValidTimeRange(startTime, endTime)) {
-      setError('Choose valid times, with the end later than the start.');
-      return;
+  function closeSchedule(confirm:boolean) {
+    if (confirm) {
+      try { toFields(pending,dateKey(new Date())); }
+      catch(e){setError((e as Error).message);return;}
+      setSchedule(pending);
     }
-    if (recurrence.type === 'weekly' && !recurrence.days.length) {
-      setError('Select at least one weekday for a custom recurrence.');
-      return;
-    }
-    setSelectedTime({ startTime, endTime });
     setTimePickerOpen(false);
     setError('');
     taskInputRef.current?.focus();
   }
 
-  function cancelTimeSelection() {
+  function showList(id:string|null) {
     setTimePickerOpen(false);
-    setStartTime(selectedTime?.startTime ?? '07:00');
-    setEndTime(selectedTime?.endTime ?? '08:00');
+    setTimerOpen(false);
+    setCalendar(false);
+    setEditingTaskId(null);
     setError('');
-    taskInputRef.current?.focus();
+    setSelectedListId(id);
   }
 
   function startCreateList() {
+    setTimePickerOpen(false);
     setError('');
     setTimerOpen(false);
     setRenamingListId(null);
@@ -825,8 +747,10 @@ export function Widget() {
   const today = dateKey(now);
   const activeListId = selectedListId ?? 'daily';
   const visibleTasks = selectedListId
-    ? data.tasks.filter(task => task.listId === selectedListId)
-    : data.tasks.filter(task => task.listId === 'daily' && isTaskScheduledForDate(task, today));
+    ? data.tasks.filter(task => task.listId === selectedListId &&
+        !(task.showDate && task.recurrence?.type==='once' && (task.recurrence.endDate || task.recurrence.date)<today))
+    : data.tasks.filter(task => task.listId === 'daily' && (isTaskScheduledForDate(task, today) ||
+      (task.showDate && task.recurrence?.type==='once' && task.recurrence.date>today)));
   const orderedVisibleTasks = reorderPreview?.kind === 'task'
     ? reorderPreview.ids.map(id => visibleTasks.find(task => task.id === id)).filter((task): task is OrbitTask => Boolean(task))
     : visibleTasks;
@@ -872,8 +796,6 @@ export function Widget() {
   const showSparkler = orbRatio > 0.005 && orbRatio < 0.998;
   const isActivelyBurning = timer.running || (!isTimerShowingInOrb && orbRatio > 0);
 
-  const activePreset = getRecurrencePreset(recurrence, customMode);
-  const editPreset = getRecurrencePreset(editRecurrence, editCustomMode);
   const rootStyle = {
     '--compact-width': (data.settings.taskStrip ? taskStripSize.width : size) + 'px',
     '--compact-height': (data.settings.taskStrip ? taskStripSize.height : size) + 'px',
@@ -892,6 +814,14 @@ export function Widget() {
     data-theme={data.settings.theme}
     className={`widget-root ${expanded ? 'expanded' : ''} ${expanded && !data.placement.panelRight ? 'panel-on-left' : ''}`}
     style={rootStyle}
+    onPointerDownCapture={event => {
+      if (event.button === 0 && (event.target as HTMLElement).closest('input, select, textarea, .add-list-button, .list-tab-name, .widget-task-title')) {
+        window.orbit.focusEditor();
+      }
+    }}
+    onFocusCapture={event => {
+      if (event.target.matches('input, select, textarea, [contenteditable=true]')) window.orbit.focusEditor();
+    }}
     onPointerDown={event => {
       if (expandedRef.current && !pinned && event.target === event.currentTarget) void togglePanel();
     }}
@@ -902,7 +832,7 @@ export function Widget() {
       className={`orb ${data.settings.taskStrip ? 'daily-strip' : isTimerShowingInOrb ? 'timer-active' : ''}`}
       data-effect={data.settings.slideEffect}
       onMouseEnter={() => setHovered(true)}
-      aria-label={expanded ? 'Close task panel' : 'Open task panel'}
+      aria-label={data.alarmNotice ? 'Dismiss alarm: '+data.alarmNotice.title : expanded ? 'Close task panel' : 'Open task panel'}
       aria-expanded={expanded}
       onPointerDown={onOrbPointerDown}
       onContextMenu={event => {
@@ -928,11 +858,12 @@ export function Widget() {
         if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          void togglePanel();
+          if(data.alarmNotice) window.orbit.dismissAlarm(data.alarmNotice.key);
+          else void togglePanel();
         }
       }}
     >
-      {data.settings.taskStrip ? <DailyStrip data={data} today={today} paused={paused} /> : <>
+      {data.alarmNotice ? <AlarmFace key={data.alarmNotice.key} title={data.alarmNotice.title} volume={data.settings.alarmVolume} sound={data.settings.alarmSound}/> : data.settings.taskStrip ? <DailyStrip data={data} today={today} paused={paused} /> : <>
       {data.settings.showProgressRing && <svg className="orb-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
         <circle className="orb-track" cx="50" cy="50" r={ringRadius} />
         <circle
@@ -1048,12 +979,12 @@ export function Widget() {
             </button>
           </form>
         ) : (
-          <nav onClickCapture={() => { setTimerOpen(false); setCalendar(false); }} onPointerMove={moveReorderDrag} onPointerUp={finishReorderDrag} onPointerCancel={cancelReorderDrag} onLostPointerCapture={cancelReorderDrag} onWheel={event => { event.currentTarget.scrollLeft += event.deltaY; }} className="widget-list-tabs" aria-label="Task lists">
+          <nav onPointerMove={moveReorderDrag} onPointerUp={finishReorderDrag} onPointerCancel={cancelReorderDrag} onLostPointerCapture={cancelReorderDrag} onWheel={event => { event.currentTarget.scrollLeft += event.deltaY; }} className="widget-list-tabs" aria-label="Task lists">
             <button
               type="button"
               style={itemColor(data.lists.find(list => list.id === 'daily'), true)}
               className={`list-tab ${selectedListId === null ? 'selected' : ''}`}
-              onClick={() => setSelectedListId(null)}
+              onClick={() => showList(null)}
             >Daily</button>
             {orderedCustomLists.map(list => (
               <div
@@ -1063,7 +994,7 @@ export function Widget() {
                 data-reorder-kind="list"
                 data-reorder-id={list.id}
                 onPointerDown={event => beginReorderDrag('list', list.id, event)}
-                onClick={() => { if (!suppressReorderClick.current) setSelectedListId(list.id); }}
+                onClick={() => { if (!suppressReorderClick.current) showList(list.id); }}
                 onDoubleClick={event => { if (!(event.target as HTMLElement).closest('.delete-list-tab')) startRenameList(list); }}
               >
                 <button
@@ -1133,98 +1064,29 @@ export function Widget() {
           <button type="submit" aria-label="Add task" title="Add task"><Plus size={17} /></button>
           <button
             type="button"
-            className={selectedTime || recurrence.type !== 'once' ? 'has-schedule' : ''}
+            className={schedule.start || schedule.end || schedule.repeat!=='today' || timePickerOpen ? 'has-schedule' : ''}
             aria-label="Choose task time"
-            title={selectedTime ? formatTimeRange(selectedTime.startTime, selectedTime.endTime) : 'Choose task time'}
+            title="Schedule date, time and alarm"
             onClick={() => {
-              setStartTime(selectedTime?.startTime ?? '07:00');
-              setEndTime(selectedTime?.endTime ?? '08:00');
+              setPending(schedule);
               setTimerOpen(false);
               setTimePickerOpen(open => !open);
               setError('');
             }}
           ><Clock3 size={16} /></button>
         </form>
-        {timePickerOpen && <div
-          className="scheduling-popup"
-          role="group"
-          aria-label="Task scheduling controls"
-          onKeyDown={event => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              cancelTimeSelection();
-            }
-          }}
-        >
-          <TimePicker
-            startTime={startTime}
-            endTime={endTime}
-            onStartChange={setStartTime}
-            onEndChange={setEndTime}
-            onCancel={cancelTimeSelection}
-            onConfirm={confirmTimeSelection}
-          />
-          <div className="recurrence-options" aria-label="Recurrence">
-            <button
-              type="button"
-              className={activePreset === 'once' ? 'selected' : ''}
-              onClick={() => {
-                setCustomMode(false);
-                setRecurrence({ type: 'once', date: dateKey(new Date()) });
-              }}
-            >Only today</button>
-            <button
-              type="button"
-              className={activePreset === 'daily' ? 'selected' : ''}
-              onClick={() => {
-                setCustomMode(false);
-                setRecurrence({ type: 'daily' });
-              }}
-            >Daily</button>
-            <button
-              type="button"
-              className={activePreset === 'weekdays' ? 'selected' : ''}
-              onClick={() => {
-                setCustomMode(false);
-                setRecurrence({ type: 'weekly', days: [1, 2, 3, 4, 5] });
-              }}
-            >Weekdays</button>
-            <button
-              type="button"
-              className={activePreset === 'weekends' ? 'selected' : ''}
-              onClick={() => {
-                setCustomMode(false);
-                setRecurrence({ type: 'weekly', days: [0, 6] });
-              }}
-            >Weekends</button>
-            <button
-              type="button"
-              className={activePreset === 'custom' ? 'selected' : ''}
-              onClick={() => {
-                setCustomMode(true);
-                setRecurrence({ type: 'weekly', days: customDays });
-              }}
-            >Custom</button>
-          </div>
-          {recurrence.type === 'weekly' && <div className="weekday-options">
-            {[1, 2, 3, 4, 5, 6, 0].map(day => <button type="button" key={day}
-              className={recurrence.days.includes(day) ? 'selected' : ''}
-              onClick={() => {
-                const next = recurrence.days.includes(day)
-                  ? recurrence.days.filter(value => value !== day)
-                  : [...recurrence.days, day];
-                setCustomMode(true);
-                setCustomDays(next);
-                setRecurrence({ type: 'weekly', days: next });
-              }}
-            >{['S', 'M', 'T', 'W', 'T', 'F', 'S'][day]}</button>)}
-          </div>}
-          <div className="recurrence-summary">
-            {selectedTime ? `${formatTimeRange(selectedTime.startTime, selectedTime.endTime)} · ` : ''}
-            {formatRecurrence(recurrence)}
-          </div>
-        </div>}
       </div>
+      {timePickerOpen ?
+        <section className="inline-schedule" aria-label="Task scheduling controls"
+          onPointerDown={e=>e.stopPropagation()}
+          onKeyDown={e=>{if(e.key==='Escape') closeSchedule(false);if(e.key==='Enter' && e.target instanceof HTMLInputElement)closeSchedule(true)}}>
+          <ScheduleFields value={pending} change={setPending}/>
+          <div className="schedule-actions">
+            <button onClick={()=>setPending(emptySchedule())}>Clear</button>
+            <button onClick={()=>closeSchedule(false)}>Cancel</button>
+            <button onClick={()=>closeSchedule(true)}>Confirm</button>
+          </div>
+        </section> :
       <div onPointerMove={moveReorderDrag} onPointerUp={finishReorderDrag} onPointerCancel={cancelReorderDrag} onLostPointerCapture={cancelReorderDrag} className="widget-tasks" aria-label="Tasks">
         {orderedVisibleTasks.length ? orderedVisibleTasks.map(task => {
           if (editingTaskId === task.id) {
@@ -1249,101 +1111,8 @@ export function Widget() {
                     maxLength={100}
                     aria-label="Edit task title"
                   />
-                  <button
-                    type="button"
-                    className={`task-editor-time-toggle ${editHasTime ? 'active' : ''}`}
-                    onClick={() => setEditHasTime(value => !value)}
-                    title={editHasTime ? 'Remove time range' : 'Add time range'}
-                  >
-                    <Clock3 size={12} />
-                    <span>{editHasTime ? formatTimeRange(editStartTime, editEndTime) : 'No time'}</span>
-                  </button>
                 </div>
-
-                {editHasTime && (
-                  <div className="task-editor-times">
-                    <label>
-                      <span>Start</span>
-                      <input
-                        type="time"
-                        value={editStartTime}
-                        onChange={event => setEditStartTime(event.target.value)}
-                      />
-                    </label>
-                    <label>
-                      <span>End</span>
-                      <input
-                        type="time"
-                        value={editEndTime}
-                        onChange={event => setEditEndTime(event.target.value)}
-                      />
-                    </label>
-                  </div>
-                )}
-
-                <div className="task-editor-recurrence">
-                  <button
-                    type="button"
-                    className={editPreset === 'once' ? 'selected' : ''}
-                    onClick={() => {
-                      setEditCustomMode(false);
-                      setEditRecurrence({ type: 'once', date: dateKey(new Date()) });
-                    }}
-                  >Today</button>
-                  <button
-                    type="button"
-                    className={editPreset === 'daily' ? 'selected' : ''}
-                    onClick={() => {
-                      setEditCustomMode(false);
-                      setEditRecurrence({ type: 'daily' });
-                    }}
-                  >Daily</button>
-                  <button
-                    type="button"
-                    className={editPreset === 'weekdays' ? 'selected' : ''}
-                    onClick={() => {
-                      setEditCustomMode(false);
-                      setEditRecurrence({ type: 'weekly', days: [1, 2, 3, 4, 5] });
-                    }}
-                  >Weekdays</button>
-                  <button
-                    type="button"
-                    className={editPreset === 'weekends' ? 'selected' : ''}
-                    onClick={() => {
-                      setEditCustomMode(false);
-                      setEditRecurrence({ type: 'weekly', days: [0, 6] });
-                    }}
-                  >Weekends</button>
-                  <button
-                    type="button"
-                    className={editPreset === 'custom' ? 'selected' : ''}
-                    onClick={() => {
-                      setEditCustomMode(true);
-                      setEditRecurrence({ type: 'weekly', days: editCustomDays });
-                    }}
-                  >Custom</button>
-                </div>
-
-                {editRecurrence.type === 'weekly' && (
-                  <div className="weekday-options">
-                    {[1, 2, 3, 4, 5, 6, 0].map(day => (
-                      <button
-                        type="button"
-                        key={day}
-                        className={editRecurrence.days.includes(day) ? 'selected' : ''}
-                        onClick={() => {
-                          const next = editRecurrence.days.includes(day)
-                            ? editRecurrence.days.filter(value => value !== day)
-                            : [...editRecurrence.days, day];
-                          setEditCustomMode(true);
-                          setEditCustomDays(next);
-                          setEditRecurrence({ type: 'weekly', days: next });
-                        }}
-                      >{['S', 'M', 'T', 'W', 'T', 'F', 'S'][day]}</button>
-                    ))}
-                  </div>
-                )}
-
+                <ScheduleFields value={editSchedule} change={setEditSchedule}/>
                 <div className="task-editor-actions">
                   <button type="button" className="cancel-btn" onClick={cancelEditTask}>Cancel</button>
                   <button type="submit" className="save-btn">Save</button>
@@ -1353,9 +1122,7 @@ export function Widget() {
           }
 
           const done = data.completions[today]?.[task.id] === true;
-          const taskTime = task.startTime && task.endTime
-            ? formatTimeRange(task.startTime, task.endTime)
-            : task.time ? formatTaskTime(task.time) : '';
+          const taskTime=taskLabel(task);
           return <div
             className={`widget-task ${done ? 'done' : ''} ${heldReorder?.kind === 'task' && heldReorder.id === task.id ? 'reorder-lifted' : ''} ${reorderPreview?.kind === 'task' && reorderPreview.targetId === task.id ? 'reorder-drop-target' : ''}`}
             key={task.id}
@@ -1370,15 +1137,16 @@ export function Widget() {
           >
             <button
               className="check"
+              disabled={task.showDate && !isTaskScheduledForDate(task,today)}
               aria-label={`${done ? 'Mark incomplete' : 'Complete'} ${task.title}`}
               onClick={() => { void runAction(window.orbit.toggleTask(task.id)); }}
             >{done && <Check size={12} />}</button>
             <span className="widget-task-title">{task.title}</span>
-            {taskTime && <small>{taskTime}</small>}
+            {taskTime && <small className="task-when">{task.alarm && <Clock3 aria-label="Alarm" size={12}/>} {taskTime}</small>}
             <button className="delete-task" aria-label={`Delete ${task.title}`} title="Delete task" onClick={() => { void runAction(window.orbit.removeTask(task.id)); }}>×</button>
           </div>;
         }) : <p className="empty-state">No tasks yet. Add one above.</p>}
-      </div>
+      </div>}
 
       </>}
       <button type="button" className="panel-edge" tabIndex={-1} aria-label="Resize panel width"

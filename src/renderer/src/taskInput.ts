@@ -33,19 +33,19 @@ export function formatTaskTime(value: string): string {
   const hour12 = hour24 % 12 || 12;
   const minute = minutes % 60;
   const suffix = hour24 < 12 ? 'am' : 'pm';
-  return `${hour12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}${suffix}`;
+  return `${hour12}${minute ? `:${String(minute).padStart(2, '0')}` : ''} ${suffix}`;
 }
 
 export function formatTimeRange(startTime: string, endTime: string): string {
   if (!isValidTimeRange(startTime, endTime)) return '';
-  return `${formatTaskTime(startTime)}-${formatTaskTime(endTime)}`;
+  return `${formatTaskTime(startTime)} – ${formatTaskTime(endTime)}`;
 }
 
 export function isTaskScheduledForDate(task: OrbitTask, date: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
 
   const recurrence = task.recurrence;
-  if (recurrence?.type === 'once') return recurrence.date === date;
+  if (recurrence?.type === 'once') return recurrence.date <= date && date <= (recurrence.endDate || recurrence.date);
   if (recurrence?.type === 'daily') return true;
   if (recurrence?.type === 'weekly') {
     const [year, month, day] = date.split('-').map(Number);

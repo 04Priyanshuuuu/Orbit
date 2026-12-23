@@ -4,8 +4,6 @@ import type { BrowserWindow } from 'electron';
 function loadWindows() {
   const user = koffi.load('user32.dll');
   const gdi = koffi.load('gdi32.dll');
-  const parent = user.func('uintptr_t GetParent(uintptr_t)');
-  const toClient = user.func('int ScreenToClient(uintptr_t, void *)');
   const position = user.func('int SetWindowPos(uintptr_t, uintptr_t, int, int, int, int, unsigned int)');
   const previous = user.func('uintptr_t GetWindow(uintptr_t, unsigned int)');
   const find = user.func('uintptr_t __stdcall FindWindowExW(uintptr_t, uintptr_t, const char16_t *, const char16_t *)');
@@ -35,31 +33,7 @@ function loadWindows() {
         }
       }
     },
-    keepAboveIcons(win: BrowserWindow) {
-      const hwnd = handle(win);
-      // GW_HWNDPREV only checks siblings within the desktop host.
-      if (parent(hwnd) && previous(hwnd, 3)) position(hwnd, 0, 0, 0, 0, 0, 0x13);
-    },
     pressed: () => (keyState(1) & 0x8000) !== 0,
-    resizeChild(win: BrowserWindow, bounds: Electron.Rectangle, scale: number) {
-      const hwnd = handle(win);
-      const host = parent(hwnd);
-      if (!host) return false;
-      const origin = new Int32Array([bounds.x, bounds.y]);
-      if (!toClient(host, origin)) return false;
-      // Move and resize in one call. Electron's top-level coordinates do not
-      // account for Explorer's client origin after SetParent.
-      return !!position(hwnd, 0, origin[0], origin[1], Math.round(bounds.width * scale),
-        Math.round(bounds.height * scale), 0x14);
-    },
-    move(win: BrowserWindow, point: Electron.Point) {
-      const hwnd = handle(win);
-      const origin = new Int32Array([point.x, point.y]);
-      const host = parent(hwnd);
-      if (host && !toClient(host, origin)) return false;
-      // Child window positions are relative to Explorer's client area.
-      return !!position(hwnd, 0, origin[0], origin[1], 0, 0, 0x15);
-    },
     clip(win: BrowserWindow, scale: number, size: Electron.Size, panel: WidgetData['placement'] | null, hidden: boolean) {
       const px = (v: number) => Math.round(v * scale);
       const x = panel?.orbX ?? 0;

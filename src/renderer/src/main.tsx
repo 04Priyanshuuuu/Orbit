@@ -7,6 +7,7 @@ import '@fontsource/amatic-sc/latin-400.css';
 import '@fontsource/amatic-sc/latin-700.css';
 import './themes.css';
 import './minimalist.css';
+import './components/schedule.css';
 
 document.documentElement.classList.toggle('widget-window', location.hash === '#widget');
 

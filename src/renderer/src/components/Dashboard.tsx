@@ -5,9 +5,12 @@ import { TimerPanel } from './TimerPanel';
 import { StreakCalendar } from './StreakCalendar';
 import { CalendarDays, Clock3, Keyboard, LayoutList, Plus, Settings2, Target, Trash2 } from 'lucide-react';
 import { calculateListDayProgress, calculateProductivityAnalytics } from '../analytics';
-import { formatRecurrence, formatTaskTime, formatTimeRange, isTaskScheduledForDate, isValidTimeRange, parseTaskInput } from '../taskInput';;
+import {formatRecurrence,isTaskScheduledForDate,parseTaskInput} from '../taskInput';
+import {ScheduleFields,emptySchedule,fromTask,toFields,taskLabel,type Schedule} from './Schedule';
+import {AlarmSettings} from './Alarm';
 
-type Tab = 'today' | 'lists' | 'focus' | 'analytics' | 'shortcuts' | 'settings';
+import {Bell} from 'lucide-react';
+type Tab = 'alarms' | 'today' | 'lists' | 'focus' | 'analytics' | 'shortcuts' | 'settings';
 const dateKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -21,9 +24,8 @@ export function Dashboard() {
   const [creatingList, setCreatingList] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [title, setTitle] = useState('');
-  const [startTime, setStartTime] = useState('');
-  const [endTime, setEndTime] = useState('');
-  const [recurrence, setRecurrence] = useState<TaskRecurrence>({ type: 'once', date: dateKey() });
+  const [schedule,setSchedule]=useState(emptySchedule);
+
   const [error, setError] = useState('');
   useUndoDelete(id => {
     setListId(id);
@@ -64,33 +66,15 @@ export function Dashboard() {
     if (!data || !title.trim()) return;
     const parsed = parseTaskInput(title);
     if (!parsed.title) return;
-    if ((startTime && !endTime) || (!startTime && endTime)) {
-      setError('Both a start time and end time are required.');
-      return;
-    }
-    if (recurrence.type === 'weekly' && !recurrence.days.length) {
-      setError('Select at least one weekday for a custom recurrence.');
-      return;
-    }
     setError('');
     try {
-      const normalizedRecurrence: TaskRecurrence =
-        recurrence.type === 'once'
-          ? { type: 'once', date: dateKey() }
-          : recurrence;
       await window.orbit.addTask({
         title: parsed.title,
-        time: parsed.time || undefined,
-        startTime: startTime || undefined,
-        endTime: endTime || undefined,
-        daily: normalizedRecurrence.type === 'daily',
-        recurrence: normalizedRecurrence,
+        ...toFields({...schedule,start:schedule.start || parsed.time},dateKey()),
         listId: tab === 'today' ? 'daily' : listId
       });
       setTitle('');
-      setStartTime('');
-      setEndTime('');
-      setRecurrence({ type: 'once', date: dateKey() });
+      setSchedule(emptySchedule());
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to add this task.');
     }
@@ -182,6 +166,7 @@ export function Dashboard() {
     { id: 'lists' as const, label: 'My Lists', icon: LayoutList },
     { id: 'focus' as const, label: 'Focus timer', icon: Clock3 },
     { id: 'analytics' as const, label: 'Analytics', icon: Target },
+    { id: 'alarms' as const, label:'Alarms', icon:Bell },
     { id: 'shortcuts' as const, label: 'Shortcuts', icon: Keyboard },
     { id: 'settings' as const, label: 'Settings', icon: Settings2 }
   ];
@@ -190,6 +175,7 @@ export function Dashboard() {
     lists: 'My Lists',
     focus: 'Focus timer',
     analytics: 'Analytics',
+    alarms:'Alarms',
     shortcuts: 'Shortcuts',
     settings: 'Settings'
   };
@@ -218,8 +204,8 @@ export function Dashboard() {
         </div>
         <section className="section">
           <div className="section-title"><h2>Today's schedule (Daily)</h2><span>{tasksToday.length} tasks</span></div>
-          <TaskForm {...{ title, setTitle, startTime, setStartTime, endTime, setEndTime, recurrence, setRecurrence, addTask }} />
-          <TaskRows edit={(task, title) => runAction(window.orbit.updateTask(task.id, {title, startTime: task.startTime, endTime: task.endTime, recurrence: task.recurrence ?? {type: 'daily'}}))} tasks={visibleTasks} done={done} toggle={id => { void runAction(window.orbit.toggleTask(id)); }} remove={id => { void runAction(window.orbit.removeTask(id)); }} />
+          <TaskForm {...{ title, setTitle, schedule, setSchedule, addTask }} />
+          <TaskRows  tasks={visibleTasks} done={done} toggle={id => { void runAction(window.orbit.toggleTask(id)); }} remove={id => { void runAction(window.orbit.removeTask(id)); }} />
         </section>
       </>}
       {tab === 'lists' && <section className="surface list-surface">
@@ -274,8 +260,8 @@ export function Dashboard() {
             title={list.id === 'daily' ? list.name : list.name + ' (double-click to rename)'}
           >{list.name}</button>
         )}</div>
-        <TaskForm {...{ title, setTitle, startTime, setStartTime, endTime, setEndTime, recurrence, setRecurrence, addTask }} />
-        <TaskRows edit={(task, title) => runAction(window.orbit.updateTask(task.id, {title, startTime: task.startTime, endTime: task.endTime, recurrence: task.recurrence ?? {type: 'daily'}}))} tasks={visibleTasks} done={done} toggle={id => { void runAction(window.orbit.toggleTask(id)); }} remove={id => { void runAction(window.orbit.removeTask(id)); }} />
+        <TaskForm {...{ title, setTitle, schedule, setSchedule, addTask }} />
+        <TaskRows  tasks={visibleTasks} done={done} toggle={id => { void runAction(window.orbit.toggleTask(id)); }} remove={id => { void runAction(window.orbit.removeTask(id)); }} />
       </section>}
       {tab === 'lists' && !!data.trash?.length && <details className="surface deleted-items">
         <summary>Recently deleted ({data.trash.length})</summary>
@@ -317,6 +303,18 @@ export function Dashboard() {
           <p>Combined completion across Daily and all custom lists is stored locally.</p>
         </section>
       </>}
+      {tab === 'alarms' && <div className="settings-page">
+        <section className="surface settings-group">
+          <h2>Alarm settings</h2>
+          <AlarmSettings settings={data.settings} update={updateSettings}/>
+        </section>
+        <NewAlarm/>
+        <section className="surface settings-group">
+          <h2>Task alarms</h2>
+          <p>Double-click a task to change its alarm. Deleting a task removes it from its list.</p>
+          <TaskRows tasks={data.tasks.filter(t=>t.alarm)} done={done} toggle={id=>void runAction(window.orbit.toggleTask(id))} remove={id=>void runAction(window.orbit.removeTask(id))}/>
+        </section>
+      </div>}
       {tab === 'shortcuts' && <ShortcutsPage />}
       {tab === 'settings' && <SettingsPage
         settings={data.settings}
@@ -330,94 +328,69 @@ export function Dashboard() {
 }
 
 function TaskForm(props: {
-  title: string;
-  setTitle: (value: string) => void;
-  startTime: string;
-  setStartTime: (value: string) => void;
-  endTime: string;
-  setEndTime: (value: string) => void;
-  recurrence: TaskRecurrence;
-  setRecurrence: (value: TaskRecurrence) => void;
-  addTask: (event: FormEvent) => void;
-}) {
-  const timeOptions = Array.from({ length: 48 }, (_, index) => {
-    const hours = Math.floor(index / 2);
-    const minutes = index % 2 ? '30' : '00';
-    const value = `${String(hours).padStart(2, '0')}:${minutes}`;
-    const hour12 = hours % 12 || 12;
-    return { value, label: `${hour12}:${minutes}${hours < 12 ? 'am' : 'pm'}` };
-  });
-  const recurrence = props.recurrence;
-  const recurrenceMode = recurrence.type === 'once'
-    ? 'once'
-    : recurrence.type === 'daily'
-      ? 'daily'
-      : recurrence.days.length === 5 && [1, 2, 3, 4, 5].every(day => recurrence.days.includes(day))
-        ? 'weekdays'
-        : recurrence.days.length === 2 && [0, 6].every(day => recurrence.days.includes(day))
-          ? 'weekends'
-          : 'custom';
-  const setMode = (mode: string) => {
-    if (mode === 'once') props.setRecurrence({ type: 'once', date: dateKey() });
-    if (mode === 'daily') props.setRecurrence({ type: 'daily' });
-    if (mode === 'weekdays') props.setRecurrence({ type: 'weekly', days: [1, 2, 3, 4, 5] });
-    if (mode === 'weekends') props.setRecurrence({ type: 'weekly', days: [0, 6] });
-    if (mode === 'custom') props.setRecurrence({ type: 'weekly', days: recurrence.type === 'weekly' ? recurrence.days : [] });
-  };
+  title:string; setTitle:(value:string)=>void;
+  schedule:Schedule; setSchedule:(s:Schedule)=>void; addTask:(event:FormEvent)=>void;
+}){
+  const [open,setOpen]=useState(false);
   return <form className="task-form" onSubmit={props.addTask}>
-    <input value={props.title} onChange={event => props.setTitle(event.target.value)} placeholder="Add a task... Try 'Study DSA 7pm'" maxLength={100} required />
-    <select value={props.startTime} onChange={event => props.setStartTime(event.target.value)} aria-label="Optional start time">
-      <option value="">Start</option>{timeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
-    <select value={props.endTime} onChange={event => props.setEndTime(event.target.value)} aria-label="Optional end time">
-      <option value="">End</option>{timeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
-    <select value={recurrenceMode} onChange={event => setMode(event.target.value)} aria-label="Task recurrence">
-      <option value="once">Only today</option>
-      <option value="daily">Daily</option>
-      <option value="weekdays">Weekdays</option>
-      <option value="weekends">Weekends</option>
-      <option value="custom">Custom</option>
-    </select>
-    {recurrence.type === 'weekly' && <div className="dashboard-weekdays">
-      {[1, 2, 3, 4, 5, 6, 0].map(day => <label key={day}>
-        <input type="checkbox" checked={recurrence.days.includes(day)} onChange={event => {
-          const days = event.target.checked
-            ? [...recurrence.days, day]
-            : recurrence.days.filter((value: number) => value !== day);
-          props.setRecurrence({ type: 'weekly', days });
-        }} />
-        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day]}
-      </label>)}
-    </div>}
+    <input value={props.title} onChange={e=>props.setTitle(e.target.value)} placeholder="Add a task... Try 'Study DSA 7 pm'" maxLength={100} required />
+    <button type="button" className="schedule-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}><Clock3 size={15}/> Schedule</button>
     <button className="primary"><Plus size={15} /> Add task</button>
+    {open && <ScheduleFields value={props.schedule} change={props.setSchedule}/>}
   </form>;
 }
 
-function TaskRows({ tasks, done, toggle, remove, edit }: {
-  edit: (task: OrbitTask, title: string) => Promise<unknown>;
+function NewAlarm(){
+  const [title,setTitle]=useState('');
+  const [value,setValue]=useState(()=>({...emptySchedule(),alarm:true}));
+  const [message,setMessage]=useState('');
+  return <section className="surface settings-group">
+    <h2>New alarm</h2>
+    <p>Adds a reminder to your Daily list. Keep Orbit running to receive alarms.</p>
+    <form className="task-form" onSubmit={async e=>{
+      e.preventDefault();
+      try{
+        await window.orbit.addTask({title,listId:'daily',...toFields({...value,alarm:true},dateKey())});
+        setTitle('');setValue({...emptySchedule(),alarm:true});setMessage('Alarm added');
+      }catch(err){setMessage((err as Error).message)}
+    }}>
+      <input required aria-label="Alarm name" placeholder="Alarm name" maxLength={100} value={title} onChange={e=>setTitle(e.target.value)}/>
+      <button className="primary">Add alarm</button>
+      <ScheduleFields value={value} change={setValue} alarmOnly/>
+    </form>
+    <small role="status">{message}</small>
+  </section>;
+}
+
+function TaskRows({ tasks, done, toggle, remove }: {
   tasks: OrbitTask[];
   done: (id: string) => boolean;
   toggle: (id: string) => void;
   remove: (id: string) => void;
 }) {
-  const [draft, setDraft] = useState<{id: string; title: string} | null>(null);
+  const [draft, setDraft] = useState<{id:string;title:string;schedule:Schedule} | null>(null);
+  const [message,setMessage]=useState('');
   if (!tasks.length) return <div className="empty">No tasks yet. Add your first task above.</div>;
   return <div className="task-rows">{tasks.map(task => <div className="task-row" style={itemColor(task)} key={task.id}>
-    <input type="checkbox" checked={done(task.id)} aria-label={`Complete ${task.title}`} onChange={() => toggle(task.id)} />
-    {draft?.id === task.id ? <form className="task-rename" onSubmit={event => {
+    <input type="checkbox" disabled={task.showDate && !isTaskScheduledForDate(task,dateKey())} checked={done(task.id)} aria-label={`Complete ${task.title}`} onChange={() => toggle(task.id)} />
+    {draft?.id === task.id ? <form className="task-rename" onSubmit={async event=>{
       event.preventDefault();
-      if (draft.title.trim()) void edit(task, draft.title.trim()).then(() => setDraft(null));
+      try {
+        await window.orbit.updateTask(task.id,{title:draft.title,...toFields(draft.schedule,dateKey())});
+        setDraft(null);
+      }catch(e){setMessage((e as Error).message)}
     }}>
-      <input aria-label="Rename task" maxLength={100} autoFocus value={draft.title}
-        onChange={event => setDraft({id: task.id, title: event.target.value})}
-        onKeyDown={event => { if (event.key === 'Escape') setDraft(null); }} />
-      <button type="submit">Save</button>
-    </form> : <span title="Double-click to rename" onDoubleClick={() => setDraft(task)}
-      className={done(task.id) ? 'completed' : ''}>{task.title}</span>}
-    <small>{task.startTime && task.endTime
-      ? formatTimeRange(task.startTime, task.endTime)
-      : task.time ? formatTaskTime(task.time) : ''}{task.recurrence ? ` · ${formatRecurrence(task.recurrence)}` : ''}</small>
+      <input aria-label="Rename task" required maxLength={100} autoFocus value={draft.title}
+        onChange={e=>setDraft({...draft,title:e.target.value})}
+        onKeyDown={e=>{if(e.key==='Escape')setDraft(null)}}/>
+      <button type="button" onClick={()=>setDraft(null)}>Cancel</button><button type="submit">Save</button>
+      <ScheduleFields value={draft.schedule} change={schedule=>setDraft({...draft,schedule})}/>
+      {message && <small role="alert">{message}</small>}
+    </form> : <>
+      <span title="Double-click to edit" onDoubleClick={()=>{setMessage('');setDraft({...task,schedule:fromTask(task,dateKey())})}}
+        className={done(task.id)?'completed':''}>{task.title}</span>
+      <small className="task-when">{[task.alarm?'Alarm':'',taskLabel(task),task.recurrence && task.recurrence.type!=='once'?formatRecurrence(task.recurrence):''].filter(Boolean).join(' · ')}</small>
+    </>}
     <button title="Delete task" aria-label={`Delete ${task.title}`} onClick={() => remove(task.id)}>×</button>
   </div>)}</div>;
 }
@@ -545,7 +518,14 @@ function SettingsPage({
       <SettingToggle title="Always on top" description="Keep Orbit above other application windows." checked={settings.alwaysOnTop} onChange={checked => { void updateSettings({ alwaysOnTop: checked }); }} />
       <SettingToggle title="Desktop-only mode" description="Pin Orbit to the Windows desktop so it stays visible when you press Win+D." checked={settings.desktopOnly} onChange={checked => { void updateSettings({ desktopOnly: checked }); }} />
       <SettingToggle title="Remember widget position" description="Restore the last desktop position after restarting Orbit." checked={settings.rememberPosition} onChange={checked => { void updateSettings({ rememberPosition: checked }); }} />
-      <SettingToggle title="Start widget automatically with Windows" description="Starts the floating widget after you sign in to Windows. The dashboard stays closed. Available in packaged builds." checked={settings.startWithWindows} onChange={checked => { void updateSettings({ startWithWindows: checked }); }} />
+      {window.orbit.storeBuild ? (
+        <div className="setting-row">
+          <div><strong>Start widget automatically with Windows</strong><small>Turn Orbit on or off in Windows Startup Apps.</small></div>
+          <button className="author-link" onClick={() => void window.orbit.openStartupSettings()}>Open Startup Apps ↗</button>
+        </div>
+      ) : (
+        <SettingToggle title="Start widget automatically with Windows" description="Starts the floating widget after you sign in to Windows. The dashboard stays closed. Available in packaged builds." checked={settings.startWithWindows} onChange={checked => { void updateSettings({ startWithWindows: checked }); }} />
+      )}
       <div className="setting-actions"><button className="secondary" onClick={onLaunchDashboard}>Launch dashboard</button><button className="secondary" onClick={onResetPosition}>Reset widget position</button></div>
     </section>
     <section className="surface settings-group">
@@ -553,6 +533,7 @@ function SettingsPage({
       <div className="setting-row"><div><strong>Default duration</strong><small>New and reset focus sessions use this duration.</small></div>
         <label className="default-duration"><input type="number" min="1" max="120" value={settings.defaultTimerMinutes} onChange={event => { const value = Number(event.target.value); if (value >= 1 && value <= 120) void updateSettings({ defaultTimerMinutes: value }); }} /> minutes</label>
       </div>
+
       <SettingToggle title="Sound notification" description="Play the system notification sound when a timer completes." checked={settings.timerSound} onChange={checked => { void updateSettings({ timerSound: checked }); }} />
     </section>
     <div className="settings-footer"><span>Resetting settings keeps your tasks, lists and completion history.</span><button className="danger-button" onClick={onResetSettings}>Reset settings to defaults</button></div>

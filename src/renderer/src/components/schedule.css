@@ -1,0 +1,71 @@
+.inline-schedule {min-height:0;flex:1 1 0;overflow:auto;padding:4px 2px}
+.schedule-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;flex:1 0 100%;min-width:0;color-scheme:dark}
+.schedule-fields>div>span {display:block;font-size:12px;opacity:.8;margin-bottom:4px}
+.clock-field>div {position:relative}
+.schedule-fields :is(input:not([type=checkbox]),select),.alarm-options select {
+  background:#ffffff09;color:inherit;border:1px solid #ffffff38;border-radius:8px;
+  height:35px;width:100%;min-width:0;padding:4px 6px;font: 13px 'Segoe UI',sans-serif;color-scheme:dark
+}
+.clock-field>div {display:grid;grid-template-columns:1fr 1.13fr 1.1fr;gap:3px}
+.schedule-fields .clock-field select {padding:0 1px;cursor:pointer;font-size:12px}
+@container taskpanel (max-width: 345px){.clock-field {grid-column:1/-1}}
+.widget-root .orb:has(.alarm-face),.alarm-face * {cursor:pointer}
+.schedule-fields .alarm-check {grid-column:2;align-self:end;gap:4px;font-size:12px}
+.schedule-days,.alarm-check,.schedule-actions,.alarm-options {display:flex;align-items:center;gap:7px;flex-wrap:wrap;grid-column:1/-1}
+.schedule-actions {margin-top:10px;justify-content:flex-end}
+.schedule-actions button:first-child {margin-right:auto}
+.schedule-actions button,.schedule-days button,.alarm-options :is(button,label),.task-form .schedule-toggle {padding:6px 9px;border-radius:8px;background:#ffffff12;color:inherit;font-size:13px;cursor:pointer}
+.schedule-days button[aria-pressed=true],.has-schedule {text-decoration:underline;text-underline-offset:4px}
+.alarm-check {cursor:pointer;font-size:14px;padding:5px 0}
+.schedule-fields .alarm-check input {margin-left:auto;width:18px;height:18px;flex:none;accent-color:white;appearance:auto}
+.widget-root:is([data-theme=blend],[data-theme=minimalist]) :is(.schedule-fields,.schedule-actions) :is(button,input,select) {background:transparent;box-shadow:none;color:white}
+.schedule-fields select option,.alarm-options select option {color:white!important;background:#191b20!important}
+.task-rename,.alarm-settings {flex-wrap:wrap}
+.alarm-options select {width:auto}
+.alarm-options label {position:relative;display:flex;gap:5px;align-items:center;overflow:hidden}
+.alarm-options input {position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.alarm-options label:focus-within {outline:1px solid white}
+.widget-task small.task-when,.calendar-task small.task-when,.task-row small.task-when {white-space:pre-line;text-align:right;line-height:1.45;font-variant-numeric:tabular-nums}
+.widget-task small.task-when {max-width:55%}
+.task-when svg {vertical-align:middle}
+.widget-root .orb>span.alarm-face {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:80%;height:84%;font-size:clamp(11px,calc(var(--widget-size)*.115),28px);line-height:1.12;white-space:normal;letter-spacing:normal;text-align:center}
+.alarm-face b {overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.widget-root .orb.daily-strip>span.alarm-face {flex-direction:row;gap:7px;width:96%;font-size:14px}
+.daily-strip .alarm-face b {-webkit-line-clamp:2}
+.alarm-face svg {flex:none}
+
+.widget-task .check:disabled {opacity:.4;cursor:default}
+.schedule-fields>div{min-width:0}
+.widget-task-editor {grid-template-columns:minmax(0,1fr)}
+@container taskpanel (max-width: 330px){.schedule-fields input[type=date]{font-size:11px;padding-inline:2px}}
+
+
+.settings-group>p{color:var(--muted);font-size:13px;margin:8px 0 16px}
+
+.day-grid span:is(:hover,:focus-visible){outline:1px solid currentColor;opacity:1}
+.day-tasks {margin:8px 0;font-size:13px;overflow-wrap:anywhere;line-height:1.55}
+.day-tasks small {opacity:.78}
+.day-tasks strong {font-size:11px}
+
+.time-part {position:relative;min-width:0}
+.schedule-fields .time-part input:not([type=checkbox]) {padding:0 15px 0 4px;font-size:12px}
+.time-part svg,.schedule-fields .time-part select {position:absolute;right:0;top:0;width:16px;height:100%}
+.time-part svg {pointer-events:none;padding:2px}
+/* The native popup uses the full select width. Leave the text area editable. */
+.schedule-fields .time-part select {width:100%;clip-path:inset(0 0 0 calc(100% - 16px));opacity:0!important}
+.time-part:focus-within {outline:1px solid currentColor;border-radius:8px}
+.calendar-task {display:grid;grid-template-columns:16px minmax(0,1fr) fit-content(55%);align-items:center;gap:10px;padding:5px 0}
+.calendar-task small {text-align:right;line-height:1.4;font-variant-numeric:tabular-nums}
+.streak-calendar footer {justify-content:flex-end;margin-top:8px}
+
+.schedule-date>div{position:relative}
+.schedule-fields .schedule-date input:not([type=checkbox]){padding-right:27px;font-size:12px}
+.schedule-date button,.schedule-calendar button{background:transparent;border:0;color:inherit;cursor:pointer;padding:0;display:grid;place-items:center}
+.schedule-date button{position:absolute;right:0;top:0;width:28px;height:100%}
+.schedule-calendar{grid-column:1/-1;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center;font-size:12px}
+.schedule-calendar header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+.schedule-calendar button{min-height:26px;font-size:13px;border-radius:6px}
+.schedule-calendar header button{width:30px}
+.schedule-calendar button:disabled{opacity:.28;cursor:default}
+.schedule-calendar button:is(:hover,[aria-pressed=true]):enabled,.schedule-date button[aria-expanded=true]{outline:1px solid currentColor;outline-offset:-2px}
+.schedule-days{order:1}

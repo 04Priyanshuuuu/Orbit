@@ -6,6 +6,7 @@
   "description": "Offline-first floating productivity widget",
   "main": "./out/main/index.js",
   "scripts": {
+    "dist:store": "npm run build && electron-builder --win appx --x64 --publish never --config.extraMetadata.version=1.0.1 --config.directories.output=release/store-1.0.1",
     "dev": "electron-vite dev",
     "build": "tsc --noEmit && electron-vite build",
     "preview": "electron-vite preview",
@@ -43,6 +44,17 @@
       "out/**/*",
       "package.json"
     ],
+    "appx": {
+      "identityName": "04priyanshuuuu.OrbitDesktopProductivityWidget",
+      "applicationId": "Orbit",
+      "displayName": "Orbit – Desktop Productivity Widget",
+      "publisher": "CN=A1B6410A-72C6-4AD3-B18F-137EFC53CA1D",
+      "publisherDisplayName": "04priyanshuuuu",
+      "minVersion": "10.0.19041.0",
+      "maxVersionTested": "10.0.26100.0",
+      "customExtensionsPath": "build/store-startup.xml",
+      "languages": ["en-US"]
+    },
     "win": {
       "target": [
         "portable"

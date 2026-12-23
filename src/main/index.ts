@@ -1,16 +1,16 @@
+import { dueAlarms, stillValid, type DueAlarm } from './alarms';
 import { taskStripSize } from '../renderer/src/widgetDimensions';
 import { rollDay, snapshot } from '../renderer/src/streaks';
 import { randomUUID } from 'node:crypto';
 import { nativeWidget } from './nativeWidget';
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, Notification, screen, shell } from 'electron';
-import { spawn, ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import fs from 'node:fs';
 
 app.setName('Orbit');
 
 function syncWindowsStartup(enabled: boolean) {
-  if (process.platform !== 'win32' || !app.isPackaged) return;
+  if (process.platform !== 'win32' || !app.isPackaged || process.windowsStore) return;
   // Portable builds run a temporary copy. Only the outer launcher survives exit.
   // Reuse the v0.3.0 value name so an upgrade replaces the stale Temp entry.
   app.setLoginItemSettings({
@@ -20,21 +20,8 @@ function syncWindowsStartup(enabled: boolean) {
   });
 }
 
-type TaskDraft = {
-  title: string;
-  time?: string;
-  startTime?: string;
-  endTime?: string;
-  daily: boolean;
-  listId?: string;
-  recurrence?: TaskRecurrence;
-};
-type TaskUpdatePatch = {
-  title: string;
-  startTime?: string;
-  endTime?: string;
-  recurrence: TaskRecurrence;
-};
+type TaskDraft = OrbitTaskDraft;
+type TaskUpdatePatch = OrbitTaskPatch;
 type SettingsPatch = Partial<OrbitData['settings']>;
 
 const isValidClockTime = (value: string) => {
@@ -47,6 +34,7 @@ const MEDIUM_ORB_SIZE = 116;
 const SIZE_STEP_PX = 4;
 
 const displayDefaults = {
+  alarmVolume: 80, alarmDuration: 60, alarmSound: 'Chime',
   theme: 'glass',
   taskSeconds: 4, orbSeconds: 4, orbDisplay: 'both', slideEffect: 'slide',
   pauseOnHover: false, stripFontSize: 13
@@ -56,6 +44,9 @@ function displaySettings(raw: SettingsPatch) {
   const valid = (value: number | undefined, min: number, max: number, fallback: number) =>
     typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
   return {
+    alarmVolume: valid(raw.alarmVolume,0,100,80),
+    alarmDuration: valid(raw.alarmDuration,5,600,60),
+    alarmSound: raw.alarmSound && ['Chime','Pulse','Ripple','Custom'].includes(raw.alarmSound) ? raw.alarmSound : 'Chime',
     theme: raw.theme === 'colorful' || raw.theme === 'blend' || raw.theme === 'minimalist' ? raw.theme : displayDefaults.theme,
     taskSeconds: valid(raw.taskSeconds, 1, 3600, displayDefaults.taskSeconds),
     orbSeconds: valid(raw.orbSeconds, 1, 3600, displayDefaults.orbSeconds),
@@ -108,10 +99,7 @@ let panelPinned = false;
 let orbHiddenWhilePinned = false;
 let userHiddenViaShortcut = false;
 let shortcutRevealActive = false;
-let desktopPinWorker: ChildProcess | null = null;
 let desktopWidgetVisibilityGuard: NodeJS.Timeout | null = null;
-let isAttachedToDesktop = false;
-let desktopAttachPending = false;
 let expandedPlacement: WidgetData['placement'] = {
   panelRight: true,
   orbX: 0,
@@ -177,9 +165,7 @@ function setWidgetBoundsSafe(bounds: Electron.Rectangle) {
   const width = Math.max(1, Math.round(bounds.width));
   const height = Math.max(1, Math.round(bounds.height));
   const target = { x, y, width, height };
-  const childResized = isAttachedToDesktop && nativeWidget?.resizeChild(widget,
-    { ...target, ...screen.dipToScreenPoint({x,y}) }, screen.getDisplayMatching(target).scaleFactor);
-  if (!childResized) widget.setBounds(target, false);
+  widget.setBounds(target, false);
   lastClip = "";
   clipWidget();
 }
@@ -193,12 +179,14 @@ const dateKey = () => {
 };
 
 function isValidDateKey(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = new Date(value+'T00:00:00Z');
+  return Number.isFinite(+day) && day.toISOString().slice(0,10) === value;
 }
 
 function isTaskScheduledForDate(task: OrbitTask, date: string): boolean {
   if (!isValidDateKey(date)) return false;
-  if (task.recurrence?.type === 'once') return task.recurrence.date === date;
+  if (task.recurrence?.type === 'once') return task.recurrence.date <= date && date <= (task.recurrence.endDate || task.recurrence.date);
   if (task.recurrence?.type === 'daily') return true;
   if (task.recurrence?.type === 'weekly') {
     const [year, month, day] = date.split('-').map(Number);
@@ -253,6 +241,7 @@ function normalizeData(value: unknown): OrbitData {
     desktopOnly: typeof rawSettings.desktopOnly === 'boolean' ? rawSettings.desktopOnly : defaultSettings.desktopOnly,
     rememberPosition: typeof rawSettings.rememberPosition === 'boolean' ? rawSettings.rememberPosition : defaultSettings.rememberPosition,
     startWithWindows: typeof rawSettings.startWithWindows === 'boolean' ? rawSettings.startWithWindows : defaultSettings.startWithWindows,
+    customSoundName: typeof rawSettings.customSoundName === 'string' ? rawSettings.customSoundName : undefined,
     timerSound: typeof rawSettings.timerSound === 'boolean' ? rawSettings.timerSound : defaultSettings.timerSound
   };
   // Migrate the old development default once, then respect explicit mode changes.
@@ -297,7 +286,7 @@ function normalizeData(value: unknown): OrbitData {
     const task = raw as OrbitTask & { recurrence?: TaskRecurrence };
     let recurrence: TaskRecurrence | undefined;
     if (task.recurrence?.type === 'once' && isValidDateKey(task.recurrence.date)) {
-      recurrence = { type: 'once', date: task.recurrence.date };
+      recurrence = { type: 'once', date: task.recurrence.date, endDate: isValidDateKey(task.recurrence.endDate) ? task.recurrence.endDate : undefined };
     } else if (task.recurrence?.type === 'daily') {
       recurrence = { type: 'daily' };
     } else if (task.recurrence?.type === 'weekly' && Array.isArray(task.recurrence.days)) {
@@ -461,7 +450,8 @@ function widgetPayload(): WidgetData {
     timer: currentTimer(),
     expanded,
     pinned: panelPinned,
-    orbHidden: orbHiddenWhilePinned,
+    alarmNotice: alarmQueue[0],
+    orbHidden: orbHiddenWhilePinned && !alarmQueue.length,
     placement: {
       ...expandedPlacement,
       orbSize: widgetSize()
@@ -485,9 +475,10 @@ function clipWidget() {
   if (!nativeWidget || !widget || widget.isDestroyed()) return;
   const scale = screen.getDisplayMatching(widget.getBounds()).scaleFactor;
   const panel = expanded ? expandedPlacement : null;
-  const key = JSON.stringify([scale, compactSize(), panel, orbHiddenWhilePinned]);
+  const hidden = orbHiddenWhilePinned && !alarmQueue.length;
+  const key = JSON.stringify([scale, compactSize(), panel, hidden]);
   if (key === lastClip) return;
-  if (nativeWidget.clip(widget, scale, compactSize(), panel, orbHiddenWhilePinned)) lastClip = key;
+  if (nativeWidget.clip(widget, scale, compactSize(), panel, hidden)) lastClip = key;
 }
 
 function sendWidgetData() {
@@ -585,32 +576,19 @@ function getExpandedBounds(circleX: number, circleY: number, size: number): Elec
   return { ...bounds, width: windowWidth, height: windowHeight };
 }
 
-function stopDesktopPinWorker() {
-  if (desktopPinWorker && !desktopPinWorker.killed) {
-    try {
-      desktopPinWorker.kill();
-    } catch {}
-  }
-  desktopPinWorker = null;
-}
-
-function needsDesktopParent() {
-  const {desktopOnly, theme} = storedData.settings;
-  return desktopOnly && !shortcutRevealActive && theme !== 'minimalist' && theme !== 'blend';
-}
-
 function syncDesktopWidgetVisibilityGuard() {
   if (desktopWidgetVisibilityGuard) {
     clearInterval(desktopWidgetVisibilityGuard);
     desktopWidgetVisibilityGuard = null;
   }
-  if (!storedData.settings.desktopOnly || desktopAttachPending) return;
+  if (!storedData.settings.desktopOnly) return;
   const keepVisible = () => {
     if (!widget || widget.isDestroyed() || userHiddenViaShortcut || !storedData.settings.desktopOnly) return;
     if (widget.isMinimized()) widget.restore();
     if (!widget.isVisible()) widget.showInactive();
-    if (isAttachedToDesktop && !shortcutRevealActive && !dragStart) nativeWidget?.keepAboveIcons(widget);
-    if (!isAttachedToDesktop && !shortcutRevealActive && !dragStart && !needsDesktopParent()) {
+    // Keep the window independent of Explorer so Windows routes keyboard
+    // input to Chromium. Never lower the active editor behind other windows.
+    if (!alarmQueue.length && !shortcutRevealActive && !dragStart && !(expanded && widget.isFocused())) {
       nativeWidget?.placeAboveDesktop(widget);
     }
   };
@@ -618,167 +596,10 @@ function syncDesktopWidgetVisibilityGuard() {
   desktopWidgetVisibilityGuard = setInterval(keepVisible, 700);
 }
 
-function getWidgetHwndDecimal(): string | null {
-  if (!widget || widget.isDestroyed()) return null;
-  const buf = widget.getNativeWindowHandle();
-  if (buf.length >= 8) return buf.readBigUInt64LE(0).toString();
-  if (buf.length >= 4) return String(buf.readUInt32LE(0));
-  return null;
-}
-
-function moveWidgetBehindApps() {
-  if (process.platform !== 'win32' || !widget || widget.isDestroyed() || !storedData.settings.desktopOnly) return;
-  const hwnd = getWidgetHwndDecimal();
-  if (!hwnd) return;
-  const psScript = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class OrbitDesktopZOrder {
-  [DllImport("user32.dll", SetLastError = true)]
-  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-}
-"@
-[OrbitDesktopZOrder]::SetWindowPos([IntPtr]::new(${hwnd}), [IntPtr]::new(1), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010) | Out-Null
-`;
-  spawn(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-    { windowsHide: true, stdio: 'ignore' }
-  );
-}
-
-function attachWidgetToWindowsDesktop(enableDesktopPin: boolean) {
-  if (process.platform !== 'win32' || !widget || widget.isDestroyed()) return;
-  if (desktopPinWorker || enableDesktopPin === isAttachedToDesktop) return;
-  const hwnd = getWidgetHwndDecimal();
-  if (!hwnd) return;
-  desktopAttachPending = true;
-
-  const psScript = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class OrbitWin32 {
-  [DllImport("user32.dll", SetLastError = true)]
-  public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
-  [DllImport("user32.dll", SetLastError = true)]
-  public static extern IntPtr FindWindowEx(IntPtr parentHandle, IntPtr childAfter, string className, string windowTitle);
-  [DllImport("user32.dll", SetLastError = true)]
-  public static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
-  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr", SetLastError = true)]
-  public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
-  [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr", SetLastError = true)]
-  public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
-  [DllImport("user32.dll", SetLastError = true)]
-  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-  [DllImport("user32.dll")]
-  public static extern IntPtr GetParent(IntPtr window);
-  [DllImport("user32.dll")]
-  public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
-  [DllImport("user32.dll")]
-  public static extern bool GetWindowRect(IntPtr window, out RECT rect);
-  [DllImport("user32.dll")]
-  public static extern bool ScreenToClient(IntPtr window, ref POINT point);
-  public struct RECT { public int left, top, right, bottom; }
-  public struct POINT { public int x, y; }
-
-  public static bool Pin(IntPtr target, IntPtr parent, uint expectedPid) {
-    uint pid;
-    RECT rect;
-    GetWindowThreadProcessId(target, out pid);
-    if (pid != expectedPid || !GetWindowRect(target, out rect)) return false;
-    POINT pos = new POINT { x = rect.left, y = rect.top };
-    bool attach = parent != IntPtr.Zero;
-    if (attach && !ScreenToClient(parent, ref pos)) return false;
-    const int child = 0x40000000, popup = unchecked((int)0x80000000);
-    IntPtr original = GetWindowLongPtr(target, -16);
-    int style = unchecked((int)original.ToInt64());
-    if (attach) SetWindowLongPtr(target, -16, new IntPtr((style | child) & ~popup));
-    SetParent(target, parent);
-    if (!attach) SetWindowLongPtr(target, -16, new IntPtr((style | popup) & ~child));
-    if (GetParent(target) != parent) {
-      SetWindowLongPtr(target, -16, original);
-      return false;
-    }
-
-    // Above the icon view within Explorer, below normal application windows.
-    return SetWindowPos(target, IntPtr.Zero, pos.x, pos.y, 0, 0, 0x31);
-  }
-}
-"@
-
-$target = [IntPtr]::new(${hwnd})
-$desktop = [IntPtr]::Zero
-if (${enableDesktopPin ? '$true' : '$false'}) {
-  foreach ($class in @("Progman", "WorkerW")) {
-    $candidate = [IntPtr]::Zero
-    do {
-      $candidate = [OrbitWin32]::FindWindowEx([IntPtr]::Zero, $candidate, $class, [NullString]::Value)
-      if ($candidate -eq [IntPtr]::Zero) { break }
-      $view = [OrbitWin32]::FindWindowEx($candidate, [IntPtr]::Zero, "SHELLDLL_DefView", [NullString]::Value)
-      if ($view -ne [IntPtr]::Zero) {
-        $desktop = $candidate
-        break
-      }
-    } while ($true)
-    if ($desktop -ne [IntPtr]::Zero) { break }
-  }
-  if ($desktop -eq [IntPtr]::Zero) { exit 2 }
-}
-if ([OrbitWin32]::Pin($target, $desktop, ${process.pid})) { exit 0 }
-exit 1
-`;
-
-  const worker = spawn(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(psScript, 'utf16le').toString('base64')],
-    { windowsHide: true, stdio: 'ignore' }
-  );
-  desktopPinWorker = worker;
-  worker.once('error', error => console.error('Desktop helper failed', error));
-  worker.once('close', code => {
-    if (desktopPinWorker !== worker) return;
-    desktopPinWorker = null;
-    desktopAttachPending = false;
-    if (!widget || widget.isDestroyed()) return;
-    if (code === 0) isAttachedToDesktop = enableDesktopPin;
-    if (isAttachedToDesktop) {
-      const {width, height} = compactSize();
-      const [x, y] = widget.getPosition();
-      setWidgetBoundsSafe({x, y, width: expanded ? expandedPlacement.windowWidth : width,
-        height: expanded ? expandedPlacement.windowHeight : height});
-    } else {
-      lastClip = '';
-      clipWidget();
-    }
-    const requested = needsDesktopParent();
-    if (requested !== enableDesktopPin) {
-      applyWidgetSettings();
-      return;
-    }
-    if (code !== 0) {
-      console.warn('Desktop parenting failed', code);
-      if (requested) moveWidgetBehindApps();
-    }
-    // Repaint the transparent surface after Windows changes the native parent.
-    widget.setBackgroundColor('#00000000');
-    if (!userHiddenViaShortcut) widget.showInactive();
-    widget.webContents.invalidate();
-    if (!requested && (shortcutRevealActive || storedData.settings.alwaysOnTop)) {
-      widget.setAlwaysOnTop(true, 'screen-saver');
-    }
-    syncDesktopWidgetVisibilityGuard();
-  });
-}
-
 function applyWidgetSettings() {
   if (!widget || widget.isDestroyed()) return;
   const desktop = storedData.settings.desktopOnly && !shortcutRevealActive;
-  if (!isAttachedToDesktop) {
-    widget.setAlwaysOnTop(!desktop && (shortcutRevealActive || storedData.settings.alwaysOnTop), 'screen-saver');
-  }
-  attachWidgetToWindowsDesktop(needsDesktopParent());
+  widget.setAlwaysOnTop(!!alarmQueue.length || (!desktop && (shortcutRevealActive || storedData.settings.alwaysOnTop)), 'screen-saver');
   syncDesktopWidgetVisibilityGuard();
   const size = widgetSize();
   const [x, y] = widget.getPosition();
@@ -813,11 +634,6 @@ function toggleDesktopOverlayMode() {
 }
 
 function setWidgetDisplayMode(desktopOnly: boolean) {
-  if (desktopOnly && !storedData.settings.desktopOnly && widget && !widget.isDestroyed() && widget.isVisible()) {
-    // Remove it from the active app straight away; it is shown again after native desktop attachment completes.
-    desktopAttachPending = true;
-    widget.hide();
-  }
   storedData.settings = {
     ...storedData.settings,
     desktopOnly,
@@ -831,6 +647,7 @@ function setWidgetDisplayMode(desktopOnly: boolean) {
 function hideWidget() {
   if (!widget || widget.isDestroyed()) return;
   userHiddenViaShortcut = true;
+  if (alarmQueue.length) { alarmQueue=[]; showNextAlarm(); }
   widget.hide();
   if (shortcutRevealActive) {
     shortcutRevealActive = false;
@@ -848,7 +665,6 @@ function revealWidgetFromShortcut() {
     widget.setAlwaysOnTop(true, 'screen-saver');
     widget.showInactive();
     widget.moveTop();
-    attachWidgetToWindowsDesktop(false);
     return;
   }
   widget.showInactive();
@@ -885,7 +701,8 @@ function showWidgetContextMenu(event: Electron.IpcMainEvent) {
     },
     { type: 'separator' },
     { label: 'Settings', click: () => createDashboard(true) },
-    { label: 'Hide', click: hideWidget }
+    { label: 'Hide', click: hideWidget },
+    { label: 'Exit', click: () => app.quit() }
   ]).popup({ window: widget });
 }
 
@@ -897,7 +714,6 @@ function createWidget() {
     applyWidgetSettings();
     return;
   }
-  isAttachedToDesktop = false;
   const {width, height} = compactSize();
   const position = storedData.settings.rememberPosition
     ? clampBounds(storedData.settings.widgetX, storedData.settings.widgetY, width, height)
@@ -920,13 +736,14 @@ function createWidget() {
     maximizable: false,
     fullscreenable: false,
     thickFrame: false,
-    type: 'toolbar',
+    focusable: true,
     alwaysOnTop: pinOnTop,
     skipTaskbar: true,
     hasShadow: false,
     icon: join(__dirname, '../../build/icon.png'),
     backgroundColor: '#00000000',
     webPreferences: {
+      autoplayPolicy: 'no-user-gesture-required',
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -950,7 +767,7 @@ function createWidget() {
     if (dragStart) return;
     clearTimeout(saveMove);
     saveMove = setTimeout(() => {
-      if (!desktopAttachPending && widget && !widget.isDestroyed() && !widget.isMinimized()) persistPosition();
+      if (widget && !widget.isDestroyed() && !widget.isMinimized()) persistPosition();
     }, 250);
   });
   widget.once('closed', () => clearTimeout(saveMove));
@@ -961,7 +778,7 @@ function createWidget() {
     }
   });
   widget.on('hide', () => {
-    if (!userHiddenViaShortcut && !desktopAttachPending && widget && !widget.isDestroyed()) {
+    if (!userHiddenViaShortcut && widget && !widget.isDestroyed()) {
       setTimeout(() => {
         if (!userHiddenViaShortcut && widget && !widget.isDestroyed() && !widget.isVisible()) {
           widget.showInactive();
@@ -972,16 +789,13 @@ function createWidget() {
   widget.on('blur', () => {
     setTimeout(collapseWidgetOnBlur, 120);
   });
-  widget.on('closed', () => {
-    persistPosition();
-    isAttachedToDesktop = false;
-    widget = null;
-  });
+  widget.on('close', persistPosition);
+  widget.on('closed', () => { widget = null; });
   widget.webContents.on('did-finish-load', () => {
     if (!widget || widget.isDestroyed()) return;
     if (!userHiddenViaShortcut) widget.showInactive();
     sendWidgetData();
-    if (!app.isPackaged && storedData.settings.desktopOnly && !isAttachedToDesktop && !desktopAttachPending) {
+    if (!app.isPackaged && storedData.settings.desktopOnly) {
       const startingWidget = widget;
       startingWidget.setAlwaysOnTop(true, 'screen-saver');
       debugLog('Widget ready', startingWidget.getBounds(), 'Pinning to desktop in 5 seconds.');
@@ -1167,11 +981,22 @@ function syncTimerInterval() {
   }, 1000);
 }
 
+function validateTimes(input: OrbitTaskDraft | OrbitTaskPatch, legacyTime?:string) {
+  const startTime = input.startTime || legacyTime || undefined;
+  const endTime = input.endTime || undefined;
+  if (startTime && (typeof startTime !== 'string' || isValidClockTime(startTime) === null)) throw new Error('Invalid start time.');
+  if (endTime && (typeof endTime !== 'string' || isValidClockTime(endTime) === null || (startTime && endTime <= startTime)))
+    throw new Error('Choose an end time after the start.');
+  if (input.alarm && !startTime && !endTime) throw new Error('Choose a time for the alarm.');
+  return {startTime,endTime,alarm:input.alarm === true,showDate:input.showDate === true};
+}
+
 function validateRecurrence(raw: TaskRecurrence): TaskRecurrence {
   if (!raw || typeof raw !== 'object') throw new Error('Task recurrence is invalid.');
   if (raw.type === 'once') {
     if (!isValidDateKey(raw.date)) throw new Error('The task date is invalid.');
-    return { type: 'once', date: raw.date };
+    if (raw.endDate && (!isValidDateKey(raw.endDate) || raw.endDate < raw.date)) throw new Error('Invalid end date.');
+    return { type: 'once', date: raw.date, endDate: raw.endDate || undefined };
   }
   if (raw.type === 'daily') {
     return { type: 'daily' };
@@ -1184,8 +1009,68 @@ function validateRecurrence(raw: TaskRecurrence): TaskRecurrence {
   throw new Error('Task recurrence is invalid.');
 }
 
+// Use the local calendar minute, including across sleep and clock changes.
+// Persist each delivery so restarting during the same minute cannot replay it.
+let alarmQueue: DueAlarm[] = [];
+let alarmTimeout: ReturnType<typeof setTimeout> | undefined;
+function showNextAlarm() {
+  clearTimeout(alarmTimeout);
+  if (!widget || widget.isDestroyed()) return;
+  if (alarmQueue.length) {
+    widget.setAlwaysOnTop(true, 'screen-saver');
+    if (widget.isMinimized()) widget.restore();
+    widget.showInactive();
+    widget.moveTop();
+    alarmTimeout = setTimeout(dismissAlarm, (storedData.settings.alarmDuration ?? 60)*1000);
+  } else {
+    if (userHiddenViaShortcut) widget.hide();
+    applyWidgetSettings();
+  }
+  sendWidgetData();
+}
+function dismissAlarm() {
+  alarmQueue.shift();
+  showNextAlarm();
+}
+function checkAlarms() {
+  if (!widget || widget.isDestroyed() || widget.webContents.isLoading()) return;
+  const previous=alarmQueue[0];
+  const now = new Date();
+  const due=dueAlarms(storedData,dateKey(),now.toTimeString().slice(0,5));
+  if (due.length) {
+    for (const item of due) storedData.tasks.find(t=>t.id===item.id)!.lastAlarm=item.slot;
+    alarmQueue.push(...due);
+    persistData();
+  }
+  if (alarmQueue.length) alarmQueue=alarmQueue.filter(item=>stillValid(storedData,item));
+  if (previous !== alarmQueue[0]) showNextAlarm();
+}
+const soundFile=()=>join(app.getPath('userData'),'alarm-audio.bin');
 function registerIpc() {
+  ipcMain.on('orbit:dismiss-alarm',(event,key)=>{
+    if (widget?.webContents===event.sender && alarmQueue[0]?.key===key) dismissAlarm();
+  });
+  ipcMain.handle('orbit:load-sound',()=>fs.promises.readFile(soundFile()));
+  ipcMain.handle('orbit:save-sound',async (event,bytes:Uint8Array,name:string)=>{
+    if (event.sender!==dashboard?.webContents || !(bytes instanceof Uint8Array) || !bytes.length ||
+      bytes.length>10*1024*1024 || typeof name!=='string') throw new Error('Select an audio file up to 10 MB.');
+    await fs.promises.writeFile(soundFile(),bytes);
+    storedData.settings.customSoundName=name.slice(0,120);
+    storedData.settings.alarmSound='Custom';
+    persistData();
+    broadcastDataChanged();
+  });
   ipcMain.handle('orbit:open-author', () => shell.openExternal('https://github.com/04Priyanshuuuu'));
+  ipcMain.handle('orbit:startup-settings', () => shell.openExternal('ms-settings:startupapps'));
+  ipcMain.on('orbit:store-build', event => { event.returnValue = !!process.windowsStore; });
+  ipcMain.on('orbit:focus-editor', event => {
+    if (!widget || widget.isDestroyed() || event.sender !== widget.webContents || !widget.isVisible() || userHiddenViaShortcut) return;
+    if (!widget.isFocused()) {
+      widget.show();
+      widget.focus();
+    }
+    if (!event.sender.isFocused()) event.sender.focus();
+  });
   ipcMain.handle('orbit:get-data', () => {
     return { ...storedData, timer: currentTimer() };
   });
@@ -1195,30 +1080,7 @@ function registerIpc() {
     if (!title) throw new Error('A task title is required.');
     const listId = typeof draft.listId === 'string' ? draft.listId : 'daily';
     if (!storedData.lists.some(list => list.id === listId)) throw new Error('The selected list does not exist.');
-    const hasStartTime = draft.startTime !== undefined;
-    const hasEndTime = draft.endTime !== undefined;
-    if (hasStartTime !== hasEndTime) throw new Error('Both a start time and end time are required.');
-    let startTime: string | undefined;
-    let endTime: string | undefined;
-    if (hasStartTime && hasEndTime) {
-      if (typeof draft.startTime !== 'string' || typeof draft.endTime !== 'string') {
-        throw new Error('Task times are invalid.');
-      }
-      const startMinutes = isValidClockTime(draft.startTime);
-      const endMinutes = isValidClockTime(draft.endTime);
-      if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
-        throw new Error('The end time must be later than a valid start time.');
-      }
-      startTime = draft.startTime;
-      endTime = draft.endTime;
-    }
-    let time: string | undefined;
-    if (draft.time !== undefined) {
-      if (typeof draft.time !== 'string' || isValidClockTime(draft.time) === null) {
-        throw new Error('Task time is invalid.');
-      }
-      time = draft.time;
-    }
+    const schedule = validateTimes(draft, draft.time);
     let recurrence: TaskRecurrence;
     if (draft.recurrence) {
       recurrence = validateRecurrence(draft.recurrence);
@@ -1231,8 +1093,7 @@ function registerIpc() {
       id: `task-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
       listId,
       title,
-      ...(time ? { time } : {}),
-      ...(startTime && endTime ? { startTime, endTime } : {}),
+      ...schedule,
       daily: recurrence.type === 'daily',
       date: recurrence.type === 'once' ? recurrence.date : '',
       recurrence,
@@ -1251,36 +1112,11 @@ function registerIpc() {
     const title = typeof patch.title === 'string' ? patch.title.trim().slice(0, 100) : '';
     if (!title) throw new Error('A task title is required.');
 
-    const hasStartTime = patch.startTime !== undefined && patch.startTime !== '';
-    const hasEndTime = patch.endTime !== undefined && patch.endTime !== '';
-    if (hasStartTime !== hasEndTime) throw new Error('Both a start time and end time are required.');
-
-    let startTime: string | undefined;
-    let endTime: string | undefined;
-    if (hasStartTime && hasEndTime) {
-      if (typeof patch.startTime !== 'string' || typeof patch.endTime !== 'string') {
-        throw new Error('Task times are invalid.');
-      }
-      const startMinutes = isValidClockTime(patch.startTime);
-      const endMinutes = isValidClockTime(patch.endTime);
-      if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
-        throw new Error('The end time must be later than a valid start time.');
-      }
-      startTime = patch.startTime;
-      endTime = patch.endTime;
-    }
-
+    const schedule = validateTimes(patch);
     const recurrence = validateRecurrence(patch.recurrence);
     task.title = title;
-    if (startTime && endTime) {
-      task.startTime = startTime;
-      task.endTime = endTime;
-      delete task.time;
-    } else {
-      delete task.startTime;
-      delete task.endTime;
-      delete task.time;
-    }
+    Object.assign(task, schedule);
+    delete task.time;
     task.recurrence = recurrence;
     task.daily = recurrence.type === 'daily';
     task.date = recurrence.type === 'once' ? recurrence.date : '';
@@ -1656,9 +1492,7 @@ function registerIpc() {
     const { workArea } = screen.getDisplayNearestPoint(point);
     const x = Math.round(Math.max(workArea.x, Math.min(dragStart.windowX + dx, workArea.x + workArea.width - width)));
     const y = Math.round(Math.max(workArea.y, Math.min(dragStart.windowY + dy, workArea.y + workArea.height - height)));
-    if (!isAttachedToDesktop || !nativeWidget?.move(widget, screen.dipToScreenPoint({ x, y }))) {
-      widget.setPosition(x, y, false);
-    }
+    widget.setPosition(x, y, false);
   }
   function finishDrag() {
     clearInterval(tracking);
@@ -1726,6 +1560,8 @@ app.whenReady().then(() => {
     }, 15000);
     app.once('will-quit', () => clearInterval(rollover));
     registerIpc();
+    const alarms=setInterval(checkAlarms,1000);
+    app.once('will-quit',()=>{clearInterval(alarms);clearTimeout(alarmTimeout)});
     createWidget();
     syncWindowsStartup(storedData.settings.startWithWindows);
     if (storedData.timer.running) {
@@ -1788,7 +1624,6 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
-  stopDesktopPinWorker();
   if (desktopWidgetVisibilityGuard) clearInterval(desktopWidgetVisibilityGuard);
   try {
     if (storedData) persistData();
